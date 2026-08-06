@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StudyBot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --cream: #fbf3e6;
+    --cream-deep: #f3e6d0;
+    --card: #ffffff;
+    --ink: #221c14;
+    --muted: #8a7f6f;
+    --border: #ecdfc8;
+    --blue: #5b7fff;
+    --blue-deep: #3d5cd6;
+    --orange: #ff8a3d;
+    --orange-deep: #e06b1f;
+    --relaxed: #f8fcf8;
+    --sleepy: #ffd23d;
+    --angry: #37c871;
+    --urgent: #ff8a3d;
+    --danger: #e5484d;
+    --soon: #e0a83d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px 16px 90px;
+    background: var(--cream); color: var(--ink);
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+  .logo { font-family: "Fredoka", sans-serif; font-weight: 700; font-size: 26px; letter-spacing: -0.02em; color: var(--ink); }
+  .logo span { color: var(--blue); }
+
+  #robot-status {
+    display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600;
+    background: var(--card); border: 1px solid var(--border); border-radius: 999px;
+    padding: 6px 14px; color: var(--muted); flex-wrap: wrap; max-width: 100%;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex-shrink: 0; }
+  .dot.online { background: var(--angry); }
+  .mode-pill {
+    display: inline-block; padding: 3px 11px; border-radius: 999px;
+    font-size: 11px; font-weight: 700; color: #1c1c1e; text-transform: uppercase; letter-spacing: 0.02em;
+  }
+  .mode-relaxed { background: var(--relaxed); border: 1px solid #ddd; }
+  .mode-sleepy { background: var(--sleepy); }
+  .mode-angry { background: var(--angry); color: #fff; }
+  .mode-urgent { background: var(--urgent); color: #fff; }
+
+  /* ---------- Hero ---------- */
+  .hero {
+    position: relative; overflow: hidden;
+    background: linear-gradient(160deg, var(--blue) 0%, var(--blue-deep) 100%);
+    border-radius: 28px; padding: 28px 24px 20px; margin-bottom: 18px;
+    color: #fff;
+  }
+  .hero::before {
+    content: ""; position: absolute; top: -20px; left: -20px; width: 130px; height: 130px;
+    background-image:
+      linear-gradient(45deg, var(--orange) 25%, transparent 25%), linear-gradient(-45deg, var(--orange) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, var(--orange) 75%), linear-gradient(-45deg, transparent 75%, var(--orange) 75%);
+    background-size: 28px 28px; background-position: 0 0, 0 14px, 14px -14px, -14px 0;
+    opacity: 0.35; border-radius: 20px; transform: rotate(-8deg);
+  }
+  .hero-inner { position: relative; z-index: 1; }
+  .hero-tag {
+    display: inline-block; background: rgba(255,255,255,0.16); border: 1px solid rgba(255,255,255,0.3);
+    border-radius: 999px; padding: 4px 12px; font-size: 12px; font-weight: 600; margin-bottom: 12px;
+  }
+  .hero h1 {
+    font-family: "Fredoka", sans-serif; font-weight: 700; font-size: 34px; line-height: 1.05;
+    margin: 0 0 8px; letter-spacing: -0.01em;
+  }
+  .hero p { font-size: 14px; opacity: 0.9; margin: 0 0 18px; max-width: 340px; }
+
+  .hero-3d-wrap {
+    position: relative; width: min(300px, 78vw); aspect-ratio: 1 / 1; margin: 4px auto 6px;
+    background: radial-gradient(circle at 50% 40%, rgba(255,255,255,0.22), rgba(255,255,255,0) 70%);
+    border-radius: 50%;
+  }
+  #robot-3d { width: 100%; height: 100%; cursor: grab; }
+  #robot-3d:active { cursor: grabbing; }
+  .robot-3d-caption { text-align: center; font-size: 11px; opacity: 0.75; margin-top: 2px; }
+  .robot-3d-status {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-size: 12px; color: #fff; text-align: center; padding: 0 20px;
+  }
+
+  .workload-badge {
+    position: relative; z-index: 1; margin: 10px auto 0; width: fit-content; max-width: 100%;
+    background: #fff; color: var(--ink); border-radius: 16px; padding: 10px 16px;
+    display: flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.18); flex-wrap: wrap; justify-content: center;
+  }
+
+  /* ---------- Eye screen (live preview of the physical AMOLED display) ---------- */
+  .eye-screen-card { text-align: center; }
+  .eye-screen-wrap {
+    width: 190px; height: 190px; margin: 0 auto; border-radius: 50%;
+    overflow: hidden; background: #000; border: 7px solid #1c1c1e;
+    box-shadow: 0 8px 20px rgba(0,0,0,0.18), inset 0 0 0 2px rgba(255,255,255,0.04);
+  }
+  #eye-screen { width: 100%; height: 100%; display: block; }
+  .eye-screen-mode { margin-top: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 12px; color: var(--muted); font-weight: 600; }
+
+  /* ---------- Cards ---------- */
+  .card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 20px; padding: 18px; margin-bottom: 16px;
+    box-shadow: 0 2px 10px rgba(60, 40, 10, 0.04);
+  }
+  .card h2 {
+    font-family: "Fredoka", sans-serif; font-weight: 600; font-size: 16px;
+    color: var(--ink); margin: 0 0 12px; letter-spacing: -0.01em;
+  }
+
+  .workload-line { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin-bottom: 12px; min-height: 20px; }
+
+  .task {
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 12px 0; border-bottom: 1px solid var(--border);
+  }
+  .task:last-child { border-bottom: none; }
+  .task input[type=checkbox] {
+    width: 20px; height: 20px; margin-top: 2px; flex-shrink: 0; accent-color: var(--blue);
+  }
+  .task.done .task-title { text-decoration: line-through; color: var(--muted); }
+  .task-body { flex: 1; min-width: 0; }
+  .task-title { font-weight: 700; font-size: 14px; cursor: pointer; }
+  .task-title:hover { color: var(--blue-deep); }
+  .task-meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .due-overdue { color: var(--danger); font-weight: 700; }
+  .due-soon { color: var(--soon); font-weight: 700; }
+  .task-quote {
+    font-size: 12px; color: var(--muted); font-style: italic; margin-top: 8px;
+    padding: 8px 10px; background: var(--cream); border-radius: 10px;
+  }
+  .low-conf-note { font-size: 11px; color: var(--danger); margin-top: 4px; font-weight: 600; }
+  .badge {
+    display: inline-block; font-size: 10px; padding: 2px 8px; border-radius: 999px;
+    margin-left: 4px; text-transform: uppercase; letter-spacing: 0.03em; font-weight: 700;
+  }
+  .badge-high { background: #e3f7ea; color: #1e9e51; }
+  .badge-medium { background: #fdf1d9; color: #b5790a; }
+  .badge-low { background: #fbe4e4; color: #c53030; }
+  .badge-manual { background: #e7ecff; color: var(--blue-deep); }
+
+  .task-actions { display: flex; gap: 2px; flex-shrink: 0; }
+  .icon-btn {
+    background: transparent; border: none; color: var(--muted); cursor: pointer;
+    font-size: 15px; padding: 4px 8px; width: auto; margin-top: 0; border-radius: 8px;
+  }
+  .icon-btn:hover { color: var(--ink); background: var(--cream); }
+
+  .empty { color: var(--muted); font-size: 13px; padding: 8px 0; }
+
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 10px 0 5px; }
+  input, button {
+    font-family: inherit; font-size: 14px; border-radius: 12px;
+    border: 1px solid var(--border); padding: 10px 12px;
+  }
+  input { width: 100%; background: var(--cream); color: var(--ink); }
+  input:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
+  button {
+    background: var(--blue); color: #fff; border: none; font-weight: 700;
+    cursor: pointer; margin-top: 14px; width: 100%; transition: transform 0.05s ease;
+  }
+  button:hover { background: var(--blue-deep); }
+  button:active { transform: scale(0.98); }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.secondary { background: transparent; border: 1px solid var(--border); color: var(--ink); }
+  button.secondary:hover { background: var(--cream); }
+
+  .row { display: flex; gap: 10px; }
+  .row > div { flex: 1; }
+
+  .edit-form { width: 100%; }
+  .edit-actions { display: flex; gap: 8px; margin-top: 10px; }
+  .edit-actions button { margin-top: 0; padding: 9px; font-size: 13px; }
+
+  #sync-status { font-size: 13px; color: var(--muted); margin-top: 10px; white-space: pre-wrap; }
+  .toggle-done { font-size: 12px; color: var(--blue-deep); font-weight: 700; cursor: pointer; margin-bottom: 12px; display: inline-block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="topbar">
+    <div class="logo">Study<span>Bot</span></div>
+    <div id="robot-status"><span class="dot"></span><span>checking...</span></div>
+  </div>
+
+  <div class="hero">
+    <div class="hero-inner">
+      <span class="hero-tag">Est 2026 &middot; MYP Personal Project</span>
+      <h1>Your workload.<br>The robot shows it.</h1>
+      <p>A physical desk companion that turns your task list into a face: relaxed when you're on top of things, stressed when you're not.</p>
+
+      <div class="hero-3d-wrap">
+        <div id="robot-3d"></div>
+        <div id="robot-3d-status" class="robot-3d-status">Loading 3D model&hellip;</div>
+      </div>
+      <div class="robot-3d-caption">Drag to rotate &middot; Poko shell preview</div>
+
+      <div class="workload-badge" id="workload-line"></div>
+    </div>
+  </div>
+
+  <div class="card eye-screen-card">
+    <h2>Robot screen</h2>
+    <div class="eye-screen-wrap"><canvas id="eye-screen" width="466" height="466"></canvas></div>
+    <div class="eye-screen-mode" id="eye-screen-mode"></div>
+  </div>
+
+  <div class="card">
+    <h2>Tasks</h2>
+    <span class="toggle-done" id="toggle-done">Show completed</span>
+    <div id="task-list"><div class="empty">Loading...</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Add task manually</h2>
+    <label for="m-subject">Subject</label>
+    <input id="m-subject" placeholder="e.g. Physics">
+    <label for="m-title">Task</label>
+    <input id="m-title" placeholder="e.g. Chapter 4 problem set">
+    <div class="row">
+      <div>
+        <label for="m-due">Due date (optional)</label>
+        <input id="m-due" type="date">
+      </div>
+      <div>
+        <label for="m-format">Submission format (optional)</label>
+        <input id="m-format" placeholder="e.g. PDF on ManageBac">
+      </div>
+    </div>
+    <button id="add-btn">Add task</button>
+  </div>
+
+  <div class="card">
+    <h2>Sync a lecture recording</h2>
+    <label for="s-filename">Filename on device</label>
+    <input id="s-filename" placeholder="e.g. lecture_1.wav">
+    <label for="s-date">Lecture date</label>
+    <input id="s-date" type="date">
+    <button id="sync-btn">Sync now (fetch + transcribe + extract)</button>
+    <div id="sync-status"></div>
+  </div>
+</div>
+
+<script>
+// ==================================================================
+// EyeScreen -- a canvas port of the four eye modes drawn on the real
+// device (see drawEye/drawSleepyEye/drawAngryEye/drawUrgentEye/
+// drawSnoreBubble in Studybot code.ino). Same 466x466 frame, same eye
+// geometry and colors as the firmware, so this is an honest preview of
+// what the physical screen shows -- not a reinterpretation.
+//
+// Blink *timing* is approximated for a web animation loop rather than
+// copied tick-for-tick from the Arduino delay()-based version; the
+// shapes and color values are taken directly from the .ino constants.
+//
+// One instance drives one <canvas>. That same canvas element is reused
+// as the source for a three.js CanvasTexture on the 3D model (see the
+// module script below) -- one render loop, two consumers, so the 2D
+// dashboard preview and the 3D face always show the same frame.
+// ==================================================================
+class EyeScreen {
+  static W = 466;
+  static H = 466;
+  static EYE_RADIUS = 78;
+  static EYE_OFFSET_X = 100;
+  static EYE_CENTER_Y = 225;
+  static IDLE_OPENNESS = 60;
+  static BLINK_OPENNESS = 8;
+
+  static COLORS = {
+    bg: "#000000",
+    relaxed: "#ffffff",
+    sleepy: "rgb(205,205,215)",
+    angryFill: "rgb(250,195,35)",
+    angryBorder: "rgb(195,120,15)",
+    urgent: "rgb(70,180,255)",
+    bubbleFill: "rgb(180,220,245)",
+    bubbleBorder: "rgb(90,130,160)",
+    bubbleHighlight: "rgb(230,245,252)",
+  };
+
+  // [minMs, maxMs] gap before the next blink/animation beat, per mode --
+  // mirrors the random(2500,6000) idle-blink pacing in the firmware, with
+  // urgent tuned noticeably faster (nervous) and sleepy slower (drowsy).
+  static NEXT_BEAT_RANGE = {
+    relaxed: [2500, 6000],
+    sleepy: [4000, 8000],
+    angry: [3000, 6000],
+    urgent: [1400, 2800],
+  };
+
+  static BEAT_DURATION = { relaxed: 260, angry: 320, urgent: 380, sleepy: 950 };
+
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+    this.mode = "relaxed";
+    this.state = "idle"; // "idle" | "beat"
+    this.beatStart = 0;
+    this.nextBeatAt = performance.now() + this._randRange("relaxed");
+  }
+
+  _randRange(mode) {
+    const [a, b] = EyeScreen.NEXT_BEAT_RANGE[mode];
+    return a + Math.random() * (b - a);
+  }
+
+  setMode(mode) {
+    if (!["relaxed", "sleepy", "angry", "urgent"].includes(mode)) return;
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.state = "idle";
+    this.nextBeatAt = performance.now() + this._randRange(mode);
+  }
+
+  _endBeat(now) {
+    this.state = "idle";
+    this.nextBeatAt = now + this._randRange(this.mode);
+  }
+
+  // ---- shape primitives (direct translations of the .ino drawing calls) ----
+  _roundRect(x, y, w, h, r, color) {
+    const ctx = this.ctx;
+    r = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  _circle(cx, cy, r, color) {
+    const ctx = this.ctx;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  _relaxedEye(cx, cy, openness) {
+    this._circle(cx, cy, EyeScreen.EYE_RADIUS, EyeScreen.COLORS.relaxed);
+    this._circle(cx, cy - openness, EyeScreen.EYE_RADIUS, EyeScreen.COLORS.bg);
+  }
+
+  _sleepyEye(cx, cy, offsetX) {
+    const r = EyeScreen.EYE_RADIUS;
+    const barW = r * 1.7, barH = 26;
+    this._roundRect(cx + offsetX - barW / 2, cy - barH / 2, barW, barH, barH / 2, EyeScreen.COLORS.sleepy);
+  }
+
+  _angryEye(cx, cy, offsetX) {
+    const ctx = this.ctx;
+    const r = EyeScreen.EYE_RADIUS;
+    const dcx = cx + offsetX;
+    this._circle(dcx, cy, r, EyeScreen.COLORS.angryBorder);
+    this._circle(dcx, cy, r - 5, EyeScreen.COLORS.angryFill);
+    // mask off the top half -- flat-top "lowered eyelid" look, same trick as the firmware
+    ctx.fillStyle = EyeScreen.COLORS.bg;
+    ctx.fillRect(dcx - r - 2, cy - r - 2, (r + 2) * 2, r + 2);
+  }
+
+  _urgentEye(cx, cy, widthFactor) {
+    const h = 2 * EyeScreen.EYE_RADIUS;
+    const w = Math.max(6, h * widthFactor);
+    const radius = Math.min(w, h) / 2;
+    this._roundRect(cx - w / 2, cy - h / 2, w, h, radius, EyeScreen.COLORS.urgent);
+  }
+
+  _teardrop(cx, cy, rr, color) {
+    if (rr < 2) return;
+    const ctx = this.ctx;
+    this._circle(cx, cy, rr, color);
+    const b1 = (190 * Math.PI) / 180, b2 = (250 * Math.PI) / 180, tip = (220 * Math.PI) / 180;
+    ctx.beginPath();
+    ctx.moveTo(cx + rr * Math.cos(b1), cy + rr * Math.sin(b1));
+    ctx.lineTo(cx + rr * Math.cos(b2), cy + rr * Math.sin(b2));
+    ctx.lineTo(cx + rr * 2 * Math.cos(tip), cy + rr * 2 * Math.sin(tip));
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+
+  _snoreBubble(cx, cy, growT) {
+    if (growT <= 0.03) return;
+    const r = 26 * growT;
+    if (r < 2) return;
+    this._teardrop(cx, cy, r + 2, EyeScreen.COLORS.bubbleBorder);
+    this._teardrop(cx, cy, r, EyeScreen.COLORS.bubbleFill);
+    if (r > 6) this._circle(cx + r / 3, cy - r / 4, Math.max(2, r / 5), EyeScreen.COLORS.bubbleHighlight);
+  }
+
+  // ---- per-mode frame render ----
+  _renderRelaxed(now, leftX, rightX) {
+    let openness = EyeScreen.IDLE_OPENNESS;
+    if (this.state === "beat") {
+      const t = Math.min(1, (now - this.beatStart) / EyeScreen.BEAT_DURATION.relaxed);
+      const f = t < 0.5 ? 1 - t / 0.5 : (t - 0.5) / 0.5; // 1 -> 0 -> 1 (open -> closed -> open)
+      openness = EyeScreen.BLINK_OPENNESS + (EyeScreen.IDLE_OPENNESS - EyeScreen.BLINK_OPENNESS) * f;
+      if (t >= 1) this._endBeat(now);
+    }
+    this._relaxedEye(leftX, EyeScreen.EYE_CENTER_Y, openness);
+    this._relaxedEye(rightX, EyeScreen.EYE_CENTER_Y, openness);
+  }
+
+  _renderSleepy(now, leftX, rightX) {
+    let offsetX = 0, bubbleT = 0, showBubble = false;
+    if (this.state === "beat") {
+      const dur = EyeScreen.BEAT_DURATION.sleepy;
+      const t = now - this.beatStart;
+      const growEnd = dur * 0.47, holdEnd = dur * 0.63;
+      if (t < growEnd) { showBubble = true; bubbleT = t / growEnd; }
+      else if (t < holdEnd) { showBubble = true; bubbleT = 1; }
+      else if (t < dur) {
+        const st = (t - holdEnd) / (dur - holdEnd);
+        offsetX = Math.sin(st * Math.PI * 3) * 10 * (1 - st); // damped left-right shimmy, waking up
+      } else {
+        this._endBeat(now);
+      }
+    }
+    this._sleepyEye(leftX, EyeScreen.EYE_CENTER_Y, offsetX);
+    this._sleepyEye(rightX, EyeScreen.EYE_CENTER_Y, offsetX);
+    if (showBubble) this._snoreBubble(EyeScreen.W / 2 + 40, EyeScreen.EYE_CENTER_Y + 90, bubbleT);
+  }
+
+  _renderAngry(now, leftX, rightX) {
+    let offsetX = 0;
+    if (this.state === "beat") {
+      const t = (now - this.beatStart) / EyeScreen.BEAT_DURATION.angry;
+      if (t >= 1) this._endBeat(now);
+      else offsetX = Math.sin(t * Math.PI * 4) * 10 * (1 - t); // shimmy, damping back to center
+    }
+    this._angryEye(leftX, EyeScreen.EYE_CENTER_Y, offsetX);
+    this._angryEye(rightX, EyeScreen.EYE_CENTER_Y, offsetX);
+  }
+
+  _renderUrgent(now, leftX, rightX) {
+    let widthFactor = 1;
+    if (this.state === "beat") {
+      const t = (now - this.beatStart) / EyeScreen.BEAT_DURATION.urgent;
+      if (t >= 1) this._endBeat(now);
+      else {
+        const f = t < 0.5 ? 1 - t / 0.5 : (t - 0.5) / 0.5; // 1 -> 0 -> 1
+        widthFactor = 1 - 0.7 * (1 - f); // squeeze down to 0.3 and back, same as playUrgentBlink()
+      }
+    }
+    this._urgentEye(leftX, EyeScreen.EYE_CENTER_Y, widthFactor);
+    this._urgentEye(rightX, EyeScreen.EYE_CENTER_Y, widthFactor);
+  }
+
+  tick(now) {
+    if (this.state === "idle" && now >= this.nextBeatAt) {
+      this.state = "beat";
+      this.beatStart = now;
+    }
+    const ctx = this.ctx;
+    ctx.fillStyle = EyeScreen.COLORS.bg;
+    ctx.fillRect(0, 0, EyeScreen.W, EyeScreen.H);
+    const leftX = EyeScreen.W / 2 - EyeScreen.EYE_OFFSET_X;
+    const rightX = EyeScreen.W / 2 + EyeScreen.EYE_OFFSET_X;
+    switch (this.mode) {
+      case "sleepy": this._renderSleepy(now, leftX, rightX); break;
+      case "angry": this._renderAngry(now, leftX, rightX); break;
+      case "urgent": this._renderUrgent(now, leftX, rightX); break;
+      default: this._renderRelaxed(now, leftX, rightX); break;
+    }
+  }
+}
+
+const eyeScreen = new EyeScreen(document.getElementById("eye-screen"));
+window.eyeScreen = eyeScreen; // read by the three.js module script for the face texture
+
+(function driveEyeScreen(now) {
+  eyeScreen.tick(now || performance.now());
+  requestAnimationFrame(driveEyeScreen);
+})();
+
+const $ = (id) => document.getElementById(id);
+let showDone = false;
+let editingId = null;
+const expandedQuotes = new Set();
+let currentTasks = [];
+
+function esc(s) {
+  return (s ?? "").toString().replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function confidenceBadge(t) {
+  if (t.confidence === "manual") return `<span class="badge badge-manual">manual</span>`;
+  const cls = { high: "badge-high", medium: "badge-medium", low: "badge-low" }[t.confidence] || "badge-medium";
+  return `<span class="badge ${cls}">${esc(t.confidence)}</span>`;
+}
+
+// Overdue/due-soon is computed client-side against the browser's local
+// clock -- fine for a single-user app running on your own devices, but
+// worth knowing if this ever gets used across time zones.
+function dueUrgencyClass(t) {
+  if (!t.due_date || t.done) return "";
+  const due = new Date(t.due_date + "T00:00:00");
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diffDays = Math.round((due - today) / 86400000);
+  if (diffDays < 0) return "due-overdue";
+  if (diffDays <= 3) return "due-soon";
+  return "";
+}
+
+function renderTask(t) {
+  const due = t.due_date ? t.due_date : (t.due_date_raw ? `unresolved: "${esc(t.due_date_raw)}"` : "no deadline stated");
+  const dueClass = dueUrgencyClass(t);
+  const lowConfNote = t.confidence === "low"
+    ? `<div class="low-conf-note">Low confidence -- possibly a Whisper mishearing, worth checking against the actual lecture.</div>`
+    : "";
+  const quote = expandedQuotes.has(t.id)
+    ? `<div class="task-quote">"${esc(t.source_quote)}"</div>`
+    : "";
+
+  return `
+    <div class="task ${t.done ? "done" : ""}">
+      <input type="checkbox" ${t.done ? "checked" : ""} data-id="${t.id}">
+      <div class="task-body">
+        <div class="task-title" data-toggle-quote="${t.id}">${esc(t.subject)}: ${esc(t.title)} ${confidenceBadge(t)}</div>
+        <div class="task-meta"><span class="${dueClass}">due ${esc(due)}</span>${t.submission_format ? " &middot; " + esc(t.submission_format) : ""}</div>
+        ${lowConfNote}
+        ${quote}
+      </div>
+      <div class="task-actions">
+        <button class="icon-btn edit-btn" data-id="${t.id}" title="Edit">&#9998;</button>
+        <button class="icon-btn delete-btn" data-id="${t.id}" title="Delete">&#10005;</button>
+      </div>
+    </div>`;
+}
+
+function renderEditForm(t) {
+  return `
+    <div class="task">
+      <div class="task-body edit-form">
+        <label>Subject</label>
+        <input class="edit-subject" value="${esc(t.subject)}">
+        <label>Task</label>
+        <input class="edit-title" value="${esc(t.title)}">
+        <div class="row">
+          <div>
+            <label>Due date</label>
+            <input class="edit-due" type="date" value="${t.due_date || ""}">
+          </div>
+          <div>
+            <label>Submission format</label>
+            <input class="edit-format" value="${esc(t.submission_format || "")}">
+          </div>
+        </div>
+        <div class="edit-actions">
+          <button class="save-edit-btn" data-id="${t.id}">Save</button>
+          <button class="cancel-edit-btn secondary" data-id="${t.id}">Cancel</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderTaskList() {
+  const list = $("task-list");
+  if (!currentTasks.length) {
+    list.innerHTML = `<div class="empty">Nothing here yet${showDone ? "" : " -- nice."}</div>`;
+    return;
+  }
+  list.innerHTML = currentTasks.map(t => t.id === editingId ? renderEditForm(t) : renderTask(t)).join("");
+  wireTaskListEvents();
+}
+
+function wireTaskListEvents() {
+  const list = $("task-list");
+
+  list.querySelectorAll("input[type=checkbox]").forEach(cb => {
+    cb.addEventListener("change", async () => {
+      await fetch(`/api/tasks/${cb.dataset.id}/done`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ done: cb.checked }),
+      });
+      refreshAll();
+    });
+  });
+
+  list.querySelectorAll("[data-toggle-quote]").forEach(el => {
+    el.addEventListener("click", () => {
+      const id = Number(el.dataset.toggleQuote);
+      if (expandedQuotes.has(id)) expandedQuotes.delete(id); else expandedQuotes.add(id);
+      renderTaskList();
+    });
+  });
+
+  list.querySelectorAll(".edit-btn").forEach(btn => {
+    btn.addEventListener("click", () => { editingId = Number(btn.dataset.id); renderTaskList(); });
+  });
+
+  list.querySelectorAll(".cancel-edit-btn").forEach(btn => {
+    btn.addEventListener("click", () => { editingId = null; renderTaskList(); });
+  });
+
+  list.querySelectorAll(".save-edit-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.id;
+      const container = btn.closest(".task-body");
+      const subject = container.querySelector(".edit-subject").value.trim();
+      const title = container.querySelector(".edit-title").value.trim();
+      const due_date = container.querySelector(".edit-due").value || null;
+      const submission_format = container.querySelector(".edit-format").value.trim() || null;
+      if (!subject || !title) { alert("Subject and task can't be empty."); return; }
+
+      await fetch(`/api/tasks/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ subject, title, due_date, submission_format }),
+      });
+      editingId = null;
+      refreshAll();
+    });
+  });
+
+  list.querySelectorAll(".delete-btn").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      if (!confirm("Delete this task? This can't be undone.")) return;
+      await fetch(`/api/tasks/${btn.dataset.id}`, { method: "DELETE" });
+      refreshAll();
+    });
+  });
+}
+
+async function loadTasks() {
+  const r = await fetch(`/api/tasks${showDone ? "?all=1" : ""}`);
+  currentTasks = await r.json();
+  renderTaskList();
+}
+
+async function loadWorkload() {
+  const el = $("workload-line");
+  const screenModeEl = $("eye-screen-mode");
+  try {
+    const r = await fetch("/api/workload");
+    const w = await r.json();
+    el.innerHTML = `<span class="mode-pill mode-${esc(w.mode)}">${esc(w.mode)}</span>
+      <span>${w.pending} pending task${w.pending === 1 ? "" : "s"}</span>`;
+    eyeScreen.setMode(w.mode);
+    if (screenModeEl) {
+      screenModeEl.innerHTML = `<span class="mode-pill mode-${esc(w.mode)}">${esc(w.mode)}</span>`;
+    }
+  } catch (e) {
+    el.textContent = "";
+    // leave the eye screen on whatever mode it last knew about -- an API
+    // hiccup here shouldn't make the preview flicker back to "relaxed".
+  }
+}
+
+async function loadRobotStatus() {
+  const el = $("robot-status");
+  try {
+    const r = await fetch("/api/robot/status");
+    const s = await r.json();
+    if (!s.ok) {
+      el.innerHTML = `<span class="dot"></span><span>Robot offline</span>`;
+      return;
+    }
+    el.innerHTML = `<span class="dot online"></span>
+      <span class="mode-pill mode-${esc(s.mode)}">${esc(s.mode)}</span>
+      <span>${esc(s.hostname || s.ip)} &middot; ${s.wifi_rssi ?? "?"} dBm</span>`;
+  } catch (e) {
+    el.innerHTML = `<span class="dot"></span><span>Robot offline</span>`;
+  }
+}
+
+function refreshAll() {
+  loadTasks();
+  loadWorkload();
+  loadRobotStatus();
+}
+
+$("toggle-done").addEventListener("click", () => {
+  showDone = !showDone;
+  $("toggle-done").textContent = showDone ? "Hide completed" : "Show completed";
+  loadTasks();
+});
+
+$("add-btn").addEventListener("click", async () => {
+  const subject = $("m-subject").value.trim();
+  const title = $("m-title").value.trim();
+  if (!subject || !title) { alert("Subject and task are both required."); return; }
+
+  const btn = $("add-btn");
+  btn.disabled = true;
+  await fetch("/api/tasks", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      subject, title,
+      due_date: $("m-due").value || null,
+      submission_format: $("m-format").value.trim() || null,
+    }),
+  });
+  $("m-subject").value = ""; $("m-title").value = ""; $("m-due").value = ""; $("m-format").value = "";
+  btn.disabled = false;
+  refreshAll();
+});
+
+$("sync-btn").addEventListener("click", async () => {
+  const filename = $("s-filename").value.trim();
+  const lecture_date = $("s-date").value;
+  if (!filename || !lecture_date) { alert("Filename and lecture date are both required."); return; }
+
+  const btn = $("sync-btn");
+  const status = $("sync-status");
+  btn.disabled = true;
+  status.textContent = "Fetching + transcribing + extracting... this can take a few minutes for a real lecture, please wait.";
+
+  try {
+    const r = await fetch("/api/sync", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ filename, lecture_date }),
+    });
+    const data = await r.json();
+    if (!r.ok) {
+      status.textContent = "Error: " + (data.error || "sync failed");
+    } else {
+      status.textContent = `Found ${data.found} item(s) -- ${data.inserted} new, ${data.updated} updated with fresh results.`;
+      refreshAll();
+    }
+  } catch (e) {
+    status.textContent = "Error: " + e;
+  }
+  btn.disabled = false;
+});
+
+refreshAll();
+setInterval(loadRobotStatus, 10000);
+setInterval(loadWorkload, 8000); // keeps the eye screen in sync even if you just leave the tab open
+</script>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+// ------------------------------------------------------------------
+// Rotating 3D preview of the Poko shell. Loads the combined STL built
+// from the real Deskimon Shell print files (Head Front/Back, Body Top/
+// Bottom, Feet, Ears, Button), which share one coordinate system, so
+// they assemble correctly without manual repositioning. A circular
+// "face screen" plane (below) carries the live eye-mode animation,
+// same as the physical AMOLED display.
+// ------------------------------------------------------------------
+import * as THREE from 'three';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const container = document.getElementById('robot-3d');
+const statusEl = document.getElementById('robot-3d-status');
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, container.clientWidth / container.clientHeight, 1, 5000);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(container.clientWidth, container.clientHeight);
+container.appendChild(renderer.domElement);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.75));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.1);
+keyLight.position.set(60, 90, 110);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0xbfd0ff, 0.45);
+fillLight.position.set(-90, 40, -60);
+scene.add(fillLight);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 2.4;
+controls.enablePan = false;
+controls.minDistance = 60;
+controls.maxDistance = 600;
+
+const group = new THREE.Group();
+scene.add(group);
+
+// ------------------------------------------------------------------
+// Face screen -- a circular plane textured with the same canvas the
+// dashboard's "Robot screen" card draws to (see the EyeScreen class
+// and `window.eyeScreen` in the script above), so the 3D preview
+// always shows the same frame as the 2D one and both track real
+// /api/workload state.
+//
+// Placement is NOT a guess: computed from the actual bounding box of
+// the "Head Front - Deskimon.stl" part (measured separately with
+// numpy-stl, since only the combined shell is loaded here) --
+//   Head Front, translated into this model's centered frame:
+//     X in [-31.3, 31.3] (width), Y in [-9.2, 4.3] (depth, front at
+//     -9.2), Z in [-21.8, 47.6] (height). The panda ears sit at
+//     Z >= 33.1, so the face plane is centered below that.
+// It's still a flat circle against a curved shell, and "front" could
+// end up facing the wrong way depending on STL winding -- both are
+// easy fixes (see comments below) but need a look in the actual
+// browser to confirm, same as the rest of this viewer.
+// ------------------------------------------------------------------
+// Head Front is NOT a solid face -- your screenshot showed a real cutout
+// (the grille visible through the hole is the inside of the shell).
+// Measured the actual opening directly from the STL triangles this time
+// instead of estimating from the piece's overall bounding box: took every
+// vertex within 1mm of the front-most plane (Y = -1) and looked at their
+// radius from the center axis. There's a hard gap below r=22 -- no
+// geometry at all inside that radius at the front plane, which is the
+// hole. The inner rim edge sits at r=22.0-23.5mm, centered at (X,Z) =
+// (-0.05, -0.06) i.e. dead center, not at the bbox-midpoint guess used
+// last time (which is why the screen landed too low and too small).
+const FACE_SCREEN_RADIUS = 21;      // mm -- just inside the measured hole radius (~22), was 15 (too small, left the grille visible around it) then 24 before that (too big)
+const FACE_SCREEN_LOCAL_Y = -9.45;  // STL-frame depth: just outside the hole's front rim (-9.22)
+const FACE_SCREEN_LOCAL_Z = 17.3;   // STL-frame height: the hole's actual measured center, was 9 (a guess from "below the ears" that put it too low, matching the screenshot)
+
+const eyeCanvas = document.getElementById('eye-screen');
+const eyeTexture = new THREE.CanvasTexture(eyeCanvas);
+eyeTexture.colorSpace = THREE.SRGBColorSpace;
+// 466x466 is not a power-of-two size, and this texture's content changes
+// every frame (see eyeTexture.needsUpdate in animate() below). Left at
+// three.js's default mipmapped filtering, that combination renders as a
+// solid black square on WebGL -- a known gotcha for dynamically-updated
+// CanvasTextures, and exactly what showed up in testing. Mipmaps also
+// have no benefit here (the plane is always near-parallel to the camera,
+// never viewed at a shrinking angle), so just turn them off.
+eyeTexture.generateMipmaps = false;
+eyeTexture.minFilter = THREE.LinearFilter;
+eyeTexture.magFilter = THREE.LinearFilter;
+
+// Thin dark bezel behind the screen, same idea as the real recessed
+// display ring -- purely cosmetic, safe to delete if it looks off.
+const bezel = new THREE.Mesh(
+  new THREE.CircleGeometry(FACE_SCREEN_RADIUS + 2.5, 48),
+  new THREE.MeshStandardMaterial({ color: 0x1c1c1e, roughness: 0.6 })
+);
+// "Front" in this STL frame is the NEGATIVE Y direction (the measured
+// hole's rim sits at the most-negative Y found, -9.22 -- see comment
+// above). That means +0.3 here pushes the bezel further INTO the head
+// (away from camera) relative to faceScreen below, not out of it. Got
+// this backwards on the first pass (-0.15, i.e. more negative = further
+// forward) which put the bezel in front of AND larger than the actual
+// screen, fully covering it -- that's what was showing up as a flat
+// black disc no matter what the eyes were doing underneath.
+bezel.position.set(0, FACE_SCREEN_LOCAL_Y + 0.3, FACE_SCREEN_LOCAL_Z);
+bezel.rotation.x = Math.PI / 2;
+group.add(bezel);
+
+const faceScreen = new THREE.Mesh(
+  new THREE.CircleGeometry(FACE_SCREEN_RADIUS, 48),
+  new THREE.MeshBasicMaterial({ map: eyeTexture })  // unlit -- it's an emissive display, not a lit surface
+);
+// rotation.x = +90 deliberately cancels group.rotation.x = -90 (set once
+// STL loads, below) so this plane's local +Z keeps facing model-forward
+// regardless of that one-time upright correction. If the eyes show up on
+// the back of the head or mirrored, the fix is `faceScreen.rotation.y += Math.PI`
+// or `eyeTexture.wrapS = THREE.RepeatWrapping; eyeTexture.repeat.x = -1;` --
+// not a sign of anything else being wrong.
+faceScreen.rotation.x = Math.PI / 2;
+faceScreen.position.set(0, FACE_SCREEN_LOCAL_Y, FACE_SCREEN_LOCAL_Z);
+group.add(faceScreen);
+
+new STLLoader().load(
+  '/static/models/poko_shell.stl',
+  (geometry) => {
+    geometry.computeBoundingBox();
+    const center = new THREE.Vector3();
+    geometry.boundingBox.getCenter(center);
+    geometry.translate(-center.x, -center.y, -center.z);
+
+    const material = new THREE.MeshStandardMaterial({
+      color: 0xf3ecdd,   // warm off-white -- approximates natural/undyed PLA filament
+      roughness: 0.55,
+      metalness: 0.04,
+    });
+    group.add(new THREE.Mesh(geometry, material));
+
+    // The STL is Z-up (standard for 3D-printing slicers); three.js is
+    // Y-up, so the whole group needs a -90 degree tilt to stand upright.
+    group.rotation.x = -Math.PI / 2;
+
+    const size = new THREE.Vector3();
+    geometry.boundingBox.getSize(size);
+    const maxDim = Math.max(size.x, size.y, size.z);
+    const dist = maxDim * 2.1;
+    camera.position.set(dist * 0.55, dist * 0.5, dist * 0.85);
+    camera.lookAt(0, 0, 0);
+    controls.target.set(0, 0, 0);
+    controls.update();
+
+    if (statusEl) statusEl.remove();
+  },
+  undefined,
+  (err) => {
+    console.error('Failed to load poko_shell.stl:', err);
+    if (statusEl) statusEl.textContent = 'Could not load the 3D model -- check the browser console.';
+  }
+);
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  eyeTexture.needsUpdate = true; // eye canvas redraws every frame (see driveEyeScreen above); keep the texture live
+  renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = container.clientWidth / container.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(container.clientWidth, container.clientHeight);
+});
+</script>
+</body>
+</html>

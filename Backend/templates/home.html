@@ -1,0 +1,272 @@
+{% extends "base.html" %}
+{% block title %}StudyBot &middot; Dashboard{% endblock %}
+
+{% block head %}
+<style>
+  .hero { padding: clamp(40px, 6vw, 76px) 0 clamp(30px, 4vw, 50px); }
+  .hero-grid { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: clamp(24px, 5vw, 60px); align-items: center; }
+  @media (max-width: 860px) { .hero-grid { grid-template-columns: 1fr; } }
+
+  .hero h1 em {
+    font-style: italic; color: var(--blue);
+    font-variation-settings: "SOFT" 60, "WONK" 1;
+  }
+  .hero-cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 26px; }
+
+  .robot-stage {
+    position: relative; border-radius: var(--radius-xl);
+    background:
+      radial-gradient(circle at 50% 34%, #ffffff 0%, var(--paper-sunk) 62%, var(--paper-sunk) 100%);
+    border: 1px solid var(--line);
+    padding: 10px; overflow: hidden;
+  }
+  /* Soft checkered corner motif, echoing Luna's playful accent blocks */
+  .robot-stage::before {
+    content: ""; position: absolute; top: -26px; right: -26px; width: 150px; height: 150px;
+    background-image:
+      linear-gradient(45deg, var(--butter) 25%, transparent 25%), linear-gradient(-45deg, var(--butter) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, var(--butter) 75%), linear-gradient(-45deg, transparent 75%, var(--butter) 75%);
+    background-size: 26px 26px; background-position: 0 0, 0 13px, 13px -13px, -13px 0;
+    opacity: 0.5; border-radius: 22px; transform: rotate(-10deg); pointer-events: none;
+  }
+  .robot-stage-inner { position: relative; z-index: 1; }
+  .stage-caption { text-align: center; font-size: 11.5px; color: var(--ink-3); padding-bottom: 8px; }
+  .stage-status { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--ink-3); }
+
+  .mode-strip {
+    display: flex; align-items: center; justify-content: center; gap: 10px;
+    flex-wrap: wrap; margin-top: 16px;
+  }
+
+  .widget-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 14px; }
+  .widget-head h3 { margin: 0; }
+  .widget-head a { font-size: 12.5px; font-weight: 650; color: var(--blue); }
+
+  .mini-item { padding: 11px 0; border-bottom: 1px solid var(--line-soft); font-size: 14px; }
+  .mini-item:last-child { border-bottom: none; }
+  .mini-title { font-weight: 600; }
+  .mini-meta { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+
+  .quick-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 14px; }
+  .quick {
+    display: block; background: var(--paper-card); border: 1px solid var(--line-soft);
+    border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow-sm);
+    transition: transform 0.2s cubic-bezier(.2,.8,.2,1), box-shadow 0.2s ease, border-color 0.2s ease;
+  }
+  .quick:hover { transform: translateY(-3px); box-shadow: var(--shadow); border-color: var(--line); }
+  .quick-ico { font-size: 20px; margin-bottom: 8px; }
+  .quick-name { font-weight: 700; font-size: 14.5px; }
+  .quick-sub { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+</style>
+{% endblock %}
+
+{% block body %}
+
+<header class="hero">
+  <div class="wrap hero-grid">
+    <div class="reveal">
+      <div class="eyebrow">IB MYP Personal Project &middot; 2026</div>
+      <h1>Your workload,<br><em>on its face.</em></h1>
+      <p class="lede">StudyBot listens to your lectures, pulls out the deadlines you'd have missed, and shows how buried you are, not in a notification you'll swipe away, but in a robot sitting on your desk looking increasingly worried.</p>
+      <div class="hero-cta">
+        <a href="/focus" class="btn btn-blue">Start a focus session</a>
+        <a href="/inside" class="btn btn-ghost">See how it's built</a>
+      </div>
+      <div class="mode-strip" style="justify-content:flex-start; margin-top:22px;">
+        <span class="status-chip" id="robot-status"><span class="dot"></span><span>checking robot&hellip;</span></span>
+        <span class="status-chip" id="workload-chip"></span>
+      </div>
+    </div>
+
+    <div class="reveal reveal-d1">
+      <div class="robot-stage">
+        <div class="robot-stage-inner">
+          <div id="robot-3d" class="robot-3d"></div>
+          <div class="stage-caption">Drag to rotate &middot; live eyes, same as the real screen</div>
+        </div>
+        <div class="stage-status" id="stage-status">Loading the robot&hellip;</div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<div class="marquee">
+  <div class="marquee-track">
+    <span>listen</span><span>extract</span><span>plan</span><span>focus</span><span>reflect</span>
+    <span>listen</span><span>extract</span><span>plan</span><span>focus</span><span>reflect</span>
+  </div>
+</div>
+
+<section class="section">
+  <div class="wrap">
+    <div class="grid grid-3" style="margin-bottom:22px;">
+
+      <div class="card reveal">
+        <div class="widget-head"><h3>Due next</h3><a href="/planner">Planner &rarr;</a></div>
+        <div id="w-tasks"><div class="empty">Loading&hellip;</div></div>
+      </div>
+
+      <div class="card reveal reveal-d1">
+        <div class="widget-head"><h3>Exams ahead</h3><a href="/planner">Add &rarr;</a></div>
+        <div id="w-exams"><div class="empty">Loading&hellip;</div></div>
+      </div>
+
+      <div class="card reveal reveal-d2">
+        <div class="widget-head"><h3>This fortnight</h3><a href="/progress">Progress &rarr;</a></div>
+        <div id="w-progress"><div class="empty">Loading&hellip;</div></div>
+      </div>
+
+    </div>
+
+    <div class="reveal">
+      <h2 style="margin-top:40px;">Jump back in</h2>
+      <div class="quick-grid" style="margin-top:18px;">
+        <a href="/focus" class="quick">
+          <div class="quick-ico">&#9673;</div>
+          <div class="quick-name">Focus Mode</div>
+          <div class="quick-sub">Pomodoro, logged</div>
+        </a>
+        <a href="/journal" class="quick">
+          <div class="quick-ico">&#9998;</div>
+          <div class="quick-name">Journal</div>
+          <div class="quick-sub">What was hard today?</div>
+        </a>
+        <a href="/planner" class="quick">
+          <div class="quick-ico">&#9776;</div>
+          <div class="quick-name">Planner</div>
+          <div class="quick-sub">Tasks &amp; exams</div>
+        </a>
+        <a href="/progress" class="quick">
+          <div class="quick-ico">&#9650;</div>
+          <div class="quick-name">Progress</div>
+          <div class="quick-sub">Streaks &amp; hours</div>
+        </a>
+        <a href="/lecture-sync" class="quick">
+          <div class="quick-ico">&#9835;</div>
+          <div class="quick-name">Lecture Sync</div>
+          <div class="quick-sub">Recording &rarr; tasks</div>
+        </a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section-tight" style="background:var(--paper-sunk); border-top:1px solid var(--line); border-bottom:1px solid var(--line);">
+  <div class="wrap grid grid-2" style="align-items:center; gap:36px;">
+    <div class="reveal">
+      <div class="eyebrow">Four faces</div>
+      <h2>It only has one way to talk to you.</h2>
+      <p class="lede">The robot has no speaker nagging you and no notifications to dismiss. Its whole vocabulary is four expressions, driven by how many things you still owe.</p>
+    </div>
+    <div class="reveal reveal-d1 grid grid-2" style="gap:12px;">
+      <div class="card" style="padding:16px;"><span class="pill pill-relaxed">relaxed</span><p class="tiny muted" style="margin:8px 0 0;">Nothing pending. Slow blinks.</p></div>
+      <div class="card" style="padding:16px;"><span class="pill pill-sleepy">sleepy</span><p class="tiny muted" style="margin:8px 0 0;">1&ndash;2 tasks. Half-lidded, snoring.</p></div>
+      <div class="card" style="padding:16px;"><span class="pill pill-angry">angry</span><p class="tiny muted" style="margin:8px 0 0;">3&ndash;4 tasks. Stern, twitchy.</p></div>
+      <div class="card" style="padding:16px;"><span class="pill pill-urgent">urgent</span><p class="tiny muted" style="margin:8px 0 0;">5+. Wide-eyed, blinking fast.</p></div>
+    </div>
+  </div>
+</section>
+
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/eye-screen.js"></script>
+<script>
+// Hidden canvas: the single source of truth for the eye animation. The
+// 3D model reads it as a texture. It's offscreen rather than on-page
+// because the model IS the display here -- showing a flat copy beside
+// it would just be the same information twice.
+const eyeCanvas = document.createElement('canvas');
+eyeCanvas.width = 466; eyeCanvas.height = 466;
+const eyeScreen = mountEyeScreen(eyeCanvas);
+window.__eyeCanvas = eyeCanvas;
+
+syncEyeScreensToWorkload(eyeScreen, 8000, (w) => {
+  const chip = document.getElementById('workload-chip');
+  if (chip) {
+    chip.innerHTML = `<span class="pill pill-${esc(w.mode)}">${esc(w.mode)}</span>
+      <span>${w.pending} pending</span>`;
+  }
+});
+
+async function loadRobotStatus() {
+  const el = document.getElementById('robot-status');
+  try {
+    const s = await (await fetch('/api/robot/status')).json();
+    el.innerHTML = s.ok
+      ? `<span class="dot online"></span><span>${esc(s.hostname || s.ip)} &middot; ${s.wifi_rssi ?? '?'} dBm</span>`
+      : `<span class="dot"></span><span>Robot offline</span>`;
+  } catch (e) {
+    el.innerHTML = `<span class="dot"></span><span>Robot offline</span>`;
+  }
+}
+
+async function loadWidgets() {
+  // Tasks
+  try {
+    const tasks = await (await fetch('/api/tasks')).json();
+    const el = document.getElementById('w-tasks');
+    const soon = tasks.slice(0, 4);
+    el.innerHTML = soon.length ? soon.map(t => `
+      <div class="mini-item">
+        <div class="mini-title">${esc(t.subject)}: ${esc(t.title)}</div>
+        <div class="mini-meta"><span class="${dueUrgencyClass(t.due_date, t.done)}">${t.due_date ? relativeDay(t.due_date) : 'no deadline'}</span></div>
+      </div>`).join('') : `<div class="empty">Nothing pending. Nice.</div>`;
+  } catch (e) {
+    document.getElementById('w-tasks').innerHTML = `<div class="empty">Couldn't load tasks.</div>`;
+  }
+
+  // Exams
+  try {
+    const exams = await (await fetch('/api/exams?upcoming=1')).json();
+    const el = document.getElementById('w-exams');
+    el.innerHTML = exams.length ? exams.slice(0, 4).map(x => `
+      <div class="mini-item">
+        <div class="mini-title">${esc(x.subject)}: ${esc(x.title)}</div>
+        <div class="mini-meta">${esc(x.exam_date)} &middot; ${relativeDay(x.exam_date)}</div>
+      </div>`).join('') : `<div class="empty">No exams scheduled.</div>`;
+  } catch (e) {
+    document.getElementById('w-exams').innerHTML = `<div class="empty">Couldn't load exams.</div>`;
+  }
+
+  // Progress summary
+  try {
+    const p = await (await fetch('/api/progress')).json();
+    document.getElementById('w-progress').innerHTML = `
+      <div class="row" style="gap:18px;">
+        <div><div class="stat-num">${fmtDuration(p.total_minutes)}</div><div class="stat-label">focused</div></div>
+        <div><div class="stat-num">${p.streaks.current}</div><div class="stat-label">day streak</div></div>
+      </div>
+      <div style="margin-top:16px;">
+        <div class="tiny muted between" style="margin-bottom:6px;">
+          <span>Tasks completed</span><span>${p.tasks_done}/${p.tasks_total}</span>
+        </div>
+        <div class="meter"><i style="width:${p.tasks_total ? (p.tasks_done / p.tasks_total * 100) : 0}%"></i></div>
+      </div>`;
+  } catch (e) {
+    document.getElementById('w-progress').innerHTML = `<div class="empty">Couldn't load progress.</div>`;
+  }
+}
+
+loadRobotStatus();
+loadWidgets();
+setInterval(loadRobotStatus, 10000);
+</script>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import { mountRobot3D } from '/static/js/robot-3d.js';
+const status = document.getElementById('stage-status');
+mountRobot3D({
+  container: document.getElementById('robot-3d'),
+  eyeCanvas: window.__eyeCanvas,
+  onLoad: () => status && status.remove(),
+  onError: () => { if (status) status.textContent = 'Could not load the 3D model.'; },
+});
+</script>
+{% endblock %}

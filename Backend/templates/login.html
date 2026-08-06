@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Sign in -- StudyBot{% endblock %}
+
+{% block body %}
+<section class="wrap" style="max-width:420px; margin:80px auto 120px;">
+
+  <h1 style="font-size:30px; margin-bottom:6px;">Sign in</h1>
+  <p style="font-size:14.5px; color:var(--muted); margin-bottom:26px;">
+    Your planner and journal are behind this.
+  </p>
+
+  {% if no_password %}
+    <div style="background:#4a2f16; color:#ffd9a8; border-radius:10px; padding:14px 16px; font-size:13.5px; line-height:1.55; margin-bottom:20px;">
+      <strong>No password is set on this server.</strong><br>
+      It currently answers only requests from its own network. To reach it from
+      anywhere else, run <code>python3 set_password.py</code> on the machine
+      hosting it, then restart.
+    </div>
+  {% endif %}
+
+  {% if error %}
+    <div style="background:#4a1f1f; color:#ffc4c4; border-radius:10px; padding:12px 16px; font-size:14px; margin-bottom:18px;">
+      {{ error }}
+    </div>
+  {% endif %}
+
+  <form method="post">
+    <label for="password" style="display:block; font-size:13.5px; font-weight:600; margin-bottom:7px;">Password</label>
+    <!-- autofocus so it's ready to type into, and current-password so a
+         password manager offers the right entry rather than trying to save
+         a new one every time. -->
+    <input type="password" id="password" name="password" autocomplete="current-password"
+           autofocus required
+           style="width:100%; padding:12px 14px; border-radius:10px; border:1px solid #3a352d;
+                  background:#1b1712; color:var(--cream); font-size:15px; margin-bottom:16px;">
+    <button type="submit" class="btn btn-primary" style="width:100%;">Sign in</button>
+  </form>
+
+</section>
+{% endblock %}

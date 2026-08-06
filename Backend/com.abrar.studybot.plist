@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.abrar.studybot</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/abrar/Documents/Subjects/Personal Project/Whisper/.venv/bin/python</string>
+        <string>/Users/abrar/Documents/Subjects/Personal Project/Backend/app.py</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/Users/abrar/Documents/Subjects/Personal Project/Backend</string>
+
+    <!-- Starts the moment you log in, and restarts it automatically if it
+         ever crashes. This is the whole fix: no more typing `python app.py`. -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- launchd runs with a bare-bones PATH, which won't include Homebrew.
+         Whisper shells out to ffmpeg, so both Apple Silicon and Intel
+         Homebrew locations are listed here in case it's not found otherwise. -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+
+    <key>StandardOutPath</key>
+    <string>/Users/abrar/Documents/Subjects/Personal Project/Backend/studybot_server.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/abrar/Documents/Subjects/Personal Project/Backend/studybot_server.err.log</string>
+</dict>
+</plist>

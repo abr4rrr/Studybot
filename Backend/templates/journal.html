@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Journal &middot; StudyBot{% endblock %}
+
+{% block head %}
+<style>
+  .journal-grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 26px; align-items: start; }
+  @media (max-width: 900px) { .journal-grid { grid-template-columns: 1fr; } }
+
+  .entry {
+    background: var(--paper-card); border: 1px solid var(--line-soft);
+    border-radius: var(--radius); padding: 20px; margin-bottom: 14px;
+    box-shadow: var(--shadow-sm); position: relative;
+  }
+  .entry-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+  .entry-subject { font-family: var(--display); font-size: 19px; font-weight: 600; }
+  .entry-date { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+  .entry-field + .entry-field { margin-top: 12px; }
+  .entry-label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 3px; }
+  .entry-text { font-size: 14px; line-height: 1.6; white-space: pre-wrap; }
+  .entry .icon-btn { position: absolute; top: 14px; right: 12px; }
+
+  .prompt-hint { font-size: 12px; color: var(--ink-3); margin-top: -2px; }
+</style>
+{% endblock %}
+
+{% block body %}
+<section class="section">
+  <div class="wrap">
+    <div class="reveal" style="margin-bottom:28px;">
+      <div class="eyebrow">Journal</div>
+      <h1 style="font-size:clamp(2rem,5vw,3.2rem);">What actually happened?</h1>
+      <p class="lede">A minute of honesty after a study session is worth more than an hour of re-reading. Write it while it's fresh, especially the part that didn't go well.</p>
+    </div>
+
+    <div class="journal-grid">
+      <div class="card reveal">
+        <h3>New entry</h3>
+        <label for="j-subject">Subject</label>
+        <input id="j-subject" placeholder="e.g. Chemistry" list="subject-list">
+        <datalist id="subject-list"></datalist>
+
+        <label for="j-difficult">What did you find difficult?</label>
+        <div class="prompt-hint">Be specific: "moles" is more useful later than "it was hard".</div>
+        <textarea id="j-difficult" placeholder="Kept mixing up molar mass and molar volume&hellip;"></textarea>
+
+        <label for="j-learned">What did you learn?</label>
+        <textarea id="j-learned" placeholder="Finally got why Avogadro's number is a count, not a mass&hellip;"></textarea>
+
+        <label for="j-note">Anything else</label>
+        <textarea id="j-note" placeholder="Energy levels, distractions, what to try next time&hellip;"></textarea>
+
+        <button class="btn btn-blue btn-block" id="save-btn" style="margin-top:18px;">Save entry</button>
+        <div class="tiny muted" id="save-note" style="margin-top:10px; min-height:16px;"></div>
+      </div>
+
+      <div class="reveal reveal-d1">
+        <div class="between" style="margin-bottom:14px;">
+          <h3 style="margin:0;">Past entries</h3>
+          <span class="tiny muted" id="entry-count"></span>
+        </div>
+        <div id="entries"><div class="empty">Loading&hellip;</div></div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadEntries() {
+  try {
+    const entries = await (await fetch('/api/journal')).json();
+    const el = $('entries');
+    $('entry-count').textContent = entries.length ? `${entries.length} entr${entries.length === 1 ? 'y' : 'ies'}` : '';
+    if (!entries.length) {
+      el.innerHTML = `<div class="empty">No entries yet. The first one is the hardest.</div>`;
+      return;
+    }
+    el.innerHTML = entries.map(e => `
+      <div class="entry">
+        <button class="icon-btn del-entry" data-id="${e.id}" title="Delete">&#10005;</button>
+        <div class="entry-head">
+          <span class="entry-subject">${esc(e.subject || 'Untitled')}</span>
+          <span class="entry-date">${fmtDateTime(e.created_at)}</span>
+        </div>
+        ${e.difficult ? `<div class="entry-field"><div class="entry-label">Difficult</div><div class="entry-text">${esc(e.difficult)}</div></div>` : ''}
+        ${e.learned ? `<div class="entry-field"><div class="entry-label">Learned</div><div class="entry-text">${esc(e.learned)}</div></div>` : ''}
+        ${e.note ? `<div class="entry-field"><div class="entry-label">Note</div><div class="entry-text">${esc(e.note)}</div></div>` : ''}
+      </div>`).join('');
+
+    $$('.del-entry', el).forEach(b => b.addEventListener('click', async () => {
+      if (!confirm('Delete this entry?')) return;
+      await jsonFetch(`/api/journal/${b.dataset.id}`, { method: 'DELETE' });
+      loadEntries();
+    }));
+  } catch (e) {
+    $('entries').innerHTML = `<div class="empty">Couldn't load entries.</div>`;
+  }
+}
+
+$('save-btn').addEventListener('click', async () => {
+  const subject = $('j-subject').value.trim();
+  const difficult = $('j-difficult').value.trim();
+  const learned = $('j-learned').value.trim();
+  const note = $('j-note').value.trim();
+
+  if (!difficult && !learned && !note) {
+    $('save-note').textContent = 'Write something in at least one field first.';
+    return;
+  }
+  $('save-btn').disabled = true;
+  try {
+    await postJSON('/api/journal', { subject: subject || null, difficult, learned, note });
+    ['j-difficult', 'j-learned', 'j-note'].forEach(id => $(id).value = '');
+    $('save-note').textContent = 'Saved.';
+    setTimeout(() => $('save-note').textContent = '', 2500);
+    loadEntries();
+  } catch (e) {
+    $('save-note').textContent = 'Failed to save: ' + e.message;
+  }
+  $('save-btn').disabled = false;
+});
+
+// Subject suggestions from existing tasks -- saves retyping, and keeps
+// subject strings consistent so Progress can group by them reliably.
+(async function () {
+  try {
+    const tasks = await (await fetch('/api/tasks?all=1')).json();
+    const subjects = [...new Set(tasks.map(t => t.subject).filter(Boolean))];
+    $('subject-list').innerHTML = subjects.map(s => `<option value="${esc(s)}">`).join('');
+  } catch (e) { /* optional */ }
+})();
+
+loadEntries();
+</script>
+{% endblock %}

@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}Progress &middot; StudyBot{% endblock %}
+
+{% block head %}
+<style>
+  .stat-card { background: var(--paper-card); border: 1px solid var(--line-soft); border-radius: var(--radius-lg); padding: 24px; box-shadow: var(--shadow-sm); }
+  .subject-row { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line-soft); }
+  .subject-row:last-child { border-bottom: none; }
+  .subject-name { font-weight: 600; font-size: 14px; min-width: 100px; }
+  .subject-bar { flex: 1; height: 8px; background: var(--paper-sunk); border-radius: 999px; overflow: hidden; }
+  .subject-bar > i { display: block; height: 100%; background: var(--blue); border-radius: 999px; transition: width 0.9s cubic-bezier(.2,.8,.2,1); }
+  .subject-val { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; min-width: 60px; text-align: right; }
+  .caveat { background: var(--blue-wash); border-left: 3px solid var(--blue); border-radius: 12px; padding: 14px 16px; font-size: 13px; color: var(--ink-2); }
+</style>
+{% endblock %}
+
+{% block body %}
+<section class="section">
+  <div class="wrap">
+    <div class="reveal" style="margin-bottom:30px;">
+      <div class="eyebrow">Progress</div>
+      <h1 style="font-size:clamp(2rem,5vw,3.2rem);">The honest version.</h1>
+      <p class="lede">These numbers count the time you actually sat there, not the time you planned to. A session stopped at nine minutes is logged as nine minutes.</p>
+    </div>
+
+    <div class="grid grid-4 reveal" style="margin-bottom:24px;">
+      <div class="stat-card"><div class="stat-num" id="s-time">0</div><div class="stat-label">total focused</div></div>
+      <div class="stat-card"><div class="stat-num" id="s-sessions">0</div><div class="stat-label">sessions</div></div>
+      <div class="stat-card"><div class="stat-num" id="s-current">0</div><div class="stat-label">current streak</div></div>
+      <div class="stat-card"><div class="stat-num" id="s-longest">0</div><div class="stat-label">longest streak</div></div>
+    </div>
+
+    <div class="grid grid-2" style="align-items:start;">
+      <div class="card reveal">
+        <h3>Last 14 days</h3>
+        <p class="tiny muted">Minutes focused per day.</p>
+        <div class="bars" id="bars"><div class="empty">Loading&hellip;</div></div>
+      </div>
+
+      <div class="card reveal reveal-d1">
+        <h3>By subject</h3>
+        <p class="tiny muted">Where the time actually goes.</p>
+        <div id="subjects" style="margin-top:12px;"><div class="empty">Loading&hellip;</div></div>
+      </div>
+    </div>
+
+    <div class="card reveal" style="margin-top:22px;">
+      <h3>Task completion</h3>
+      <div class="between tiny muted" style="margin:10px 0 6px;">
+        <span>Ticked off</span><span id="task-frac">0/0</span>
+      </div>
+      <div class="meter"><i id="task-meter" style="width:0%"></i></div>
+      <p class="tiny muted" style="margin-top:14px;">This is the same number the robot reads. Every unticked task is one more reason it looks worried.</p>
+    </div>
+
+    <div class="caveat reveal" style="margin-top:22px;">
+      <strong>Worth knowing:</strong> session times are stored in UTC. A late-night session after about 6pm local time lands on the next UTC day, so a streak can occasionally read one day higher than it feels. Noted rather than hidden. Fixing it properly means storing a local date at write time.
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(async function () {
+  let p;
+  try {
+    p = await (await fetch('/api/progress')).json();
+  } catch (e) {
+    $('bars').innerHTML = `<div class="empty">Couldn't load progress.</div>`;
+    return;
+  }
+
+  countUp($('s-sessions'), p.session_count);
+  countUp($('s-current'), p.streaks.current);
+  countUp($('s-longest'), p.streaks.longest);
+  $('s-time').textContent = fmtDuration(p.total_minutes);
+
+  // ---- 14-day bars ----
+  // The API only returns days that HAVE sessions. Rendering those
+  // directly would silently compress the timeline and make gaps
+  // invisible -- three scattered days would look like a solid run. So
+  // build the full 14-day axis locally and fill in zeros.
+  const byDay = Object.fromEntries((p.daily || []).map(d => [d.day, d.seconds]));
+  const days = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    const key = d.toISOString().slice(0, 10);
+    days.push({ key, label: d.toLocaleDateString(undefined, { day: 'numeric' }), minutes: Math.round((byDay[key] || 0) / 60) });
+  }
+  const peak = Math.max(1, ...days.map(d => d.minutes));
+  $('bars').innerHTML = days.map(d => `
+    <div class="bar-col" title="${d.key}: ${d.minutes} min">
+      <div class="bar" style="height:0"></div>
+      <div class="bar-label">${d.label}</div>
+    </div>`).join('');
+  // Set heights after paint so the CSS transition actually animates.
+  requestAnimationFrame(() => {
+    $$('#bars .bar').forEach((bar, i) => {
+      bar.style.height = Math.max(3, (days[i].minutes / peak) * 100) + '%';
+    });
+  });
+
+  // ---- by subject ----
+  const subs = p.by_subject || [];
+  const el = $('subjects');
+  if (!subs.length) {
+    el.innerHTML = `<div class="empty">No sessions logged yet.</div>`;
+  } else {
+    const top = Math.max(1, ...subs.map(s => s.seconds));
+    el.innerHTML = subs.map(s => `
+      <div class="subject-row">
+        <span class="subject-name">${esc(s.subject)}</span>
+        <span class="subject-bar"><i style="width:0"></i></span>
+        <span class="subject-val">${fmtDuration(Math.round(s.seconds / 60))}</span>
+      </div>`).join('');
+    requestAnimationFrame(() => {
+      $$('.subject-bar > i', el).forEach((bar, i) => {
+        bar.style.width = (subs[i].seconds / top * 100) + '%';
+      });
+    });
+  }
+
+  // ---- tasks ----
+  $('task-frac').textContent = `${p.tasks_done}/${p.tasks_total}`;
+  requestAnimationFrame(() => {
+    $('task-meter').style.width = (p.tasks_total ? p.tasks_done / p.tasks_total * 100 : 0) + '%';
+  });
+})();
+</script>
+{% endblock %}

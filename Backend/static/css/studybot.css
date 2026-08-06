@@ -1,0 +1,382 @@
+/* ==================================================================
+   StudyBot design system
+   ------------------------------------------------------------------
+   Visual language adapted from the "Luna" template Abrar referenced:
+   warm paper background, large editorial serif headlines against small
+   plain-sans body text, a scrolling marquee band, generous whitespace,
+   and content revealed on scroll rather than all at once.
+
+   Adapted rather than copied -- Luna is a cafe marketing site, this is
+   a study tool that someone opens every day. So: the same typographic
+   contrast and motion vocabulary, but denser information, calmer
+   colour, and no decorative imagery competing with actual data.
+   ================================================================== */
+
+/* ---------------- Tokens ---------------- */
+:root {
+  /* Warm paper neutrals -- the base of the whole look */
+  --paper:      #f6efe3;
+  --paper-card: #fffcf6;
+  --paper-sunk: #ede2d0;
+  --line:       #e3d6c0;
+  --line-soft:  #f0e6d5;
+
+  --ink:      #211b14;
+  --ink-2:    #6d6153;
+  --ink-3:    #9a8d7c;
+
+  /* Brand accents */
+  --blue:       #4a63e7;
+  --blue-deep:  #2c3fb8;
+  --blue-wash:  #e9ecfd;
+  --terracotta: #d2703a;
+  --sage:       #6f8f6a;
+  --butter:     #f0b429;
+
+  /* Eye-mode colours.
+     These deliberately match the ACTUAL RGB values the firmware draws
+     (see SLEEPY_EYE_COLOR / ANGRY_EYE_FILL / URGENT_EYE_COLOR in
+     "Studybot code.ino") rather than being picked to look nice here.
+     The previous UI used green for angry and orange for urgent, which
+     matched nothing on the physical device -- if the web app says
+     "urgent" in orange while the robot's eyes are blue, the two halves
+     of the product are telling the user different things. */
+  --relaxed: #f4f7f4;
+  --sleepy:  #cdcdd7;
+  --angry:   #fac323;
+  --urgent:  #46b4ff;
+
+  --danger: #c8453f;
+  --soon:   #b5790a;
+  --good:   #3d8b52;
+
+  --radius:    18px;
+  --radius-lg: 28px;
+  --radius-xl: 40px;
+
+  --shadow-sm: 0 2px 8px rgba(60, 40, 12, 0.05);
+  --shadow:    0 8px 24px rgba(60, 40, 12, 0.08);
+  --shadow-lg: 0 20px 50px rgba(60, 40, 12, 0.14);
+
+  --display: "Fraunces", Georgia, serif;
+  --body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
+  --nav-h: 68px;
+  --wrap: 1120px;
+}
+
+/* ---------------- Reset ---------------- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--body);
+  font-size: 16px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+img { max-width: 100%; display: block; }
+
+a { color: inherit; text-decoration: none; }
+
+h1, h2, h3, h4 {
+  font-family: var(--display);
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  margin: 0 0 0.4em;
+  /* Fraunces is a variable font -- SOFT/WONK are its optical axes.
+     A little softness keeps large headlines friendly rather than severe,
+     which suits a tool aimed at stressed students. */
+  font-variation-settings: "SOFT" 30, "WONK" 1;
+}
+
+h1 { font-size: clamp(2.4rem, 6vw, 4.2rem); }
+h2 { font-size: clamp(1.8rem, 4vw, 2.9rem); }
+h3 { font-size: clamp(1.15rem, 2vw, 1.4rem); }
+
+p { margin: 0 0 1em; }
+
+/* ---------------- Layout ---------------- */
+.wrap { width: 100%; max-width: var(--wrap); margin: 0 auto; padding: 0 22px; }
+.wrap-narrow { max-width: 760px; }
+
+.section { padding: clamp(48px, 8vw, 96px) 0; }
+.section-tight { padding: clamp(32px, 5vw, 56px) 0; }
+
+.eyebrow {
+  font-size: 12px; font-weight: 700; letter-spacing: 0.14em;
+  text-transform: uppercase; color: var(--ink-3); margin-bottom: 14px;
+}
+
+.lede { font-size: clamp(1rem, 1.6vw, 1.15rem); color: var(--ink-2); max-width: 60ch; }
+
+.grid { display: grid; gap: 20px; }
+.grid-2 { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.grid-3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.grid-4 { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+
+.row { display: flex; gap: 14px; flex-wrap: wrap; }
+.row > * { flex: 1 1 180px; min-width: 0; }
+.between { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+
+.stack-sm > * + * { margin-top: 8px; }
+.muted { color: var(--ink-2); }
+.tiny { font-size: 12px; }
+.center { text-align: center; }
+
+/* ---------------- Nav ---------------- */
+.nav {
+  position: sticky; top: 0; z-index: 100;
+  background: rgba(246, 239, 227, 0.86);
+  backdrop-filter: saturate(1.4) blur(14px);
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+.nav.scrolled { border-bottom-color: var(--line); box-shadow: 0 4px 20px rgba(60,40,12,0.05); }
+
+.nav-inner { height: var(--nav-h); display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+
+.brand { display: flex; align-items: center; gap: 10px; font-family: var(--display); font-weight: 700; font-size: 22px; letter-spacing: -0.02em; }
+.brand-dot {
+  width: 28px; height: 28px; border-radius: 50%; background: var(--ink);
+  display: grid; place-items: center; flex-shrink: 0;
+}
+/* Two tiny crescents echoing the robot's relaxed eyes -- the product's
+   own face used as the logo mark. */
+.brand-dot i { display: block; width: 5px; height: 5px; border-radius: 50%; background: var(--paper); box-shadow: 8px 0 0 var(--paper); margin-left: -4px; }
+.brand span { color: var(--blue); }
+
+.nav-links { display: flex; align-items: center; gap: 4px; }
+.nav-links a {
+  padding: 8px 13px; border-radius: 999px; font-size: 14px; font-weight: 500;
+  color: var(--ink-2); transition: color 0.18s ease, background 0.18s ease;
+}
+.nav-links a:hover { color: var(--ink); background: var(--paper-sunk); }
+.nav-links a.active { color: var(--ink); font-weight: 650; background: var(--paper-sunk); }
+
+.nav-toggle {
+  display: none; background: none; border: 1px solid var(--line); border-radius: 12px;
+  width: 42px; height: 42px; cursor: pointer; padding: 0; align-items: center; justify-content: center;
+}
+.nav-toggle i { display: block; width: 17px; height: 1.5px; background: var(--ink); position: relative; }
+.nav-toggle i::before, .nav-toggle i::after {
+  content: ""; position: absolute; left: 0; width: 17px; height: 1.5px; background: var(--ink);
+}
+.nav-toggle i::before { top: -5.5px; } .nav-toggle i::after { top: 5.5px; }
+
+@media (max-width: 900px) {
+  .nav-toggle { display: flex; }
+  .nav-links {
+    position: absolute; top: var(--nav-h); left: 0; right: 0;
+    flex-direction: column; align-items: stretch; gap: 2px;
+    background: var(--paper-card); border-bottom: 1px solid var(--line);
+    padding: 12px; box-shadow: var(--shadow);
+    display: none;
+  }
+  .nav-links.open { display: flex; }
+  .nav-links a { padding: 12px 14px; border-radius: 12px; }
+}
+
+/* ---------------- Buttons ---------------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  font-family: var(--body); font-size: 14px; font-weight: 650;
+  padding: 12px 22px; border-radius: 999px; border: 1px solid transparent;
+  background: var(--ink); color: var(--paper); cursor: pointer;
+  transition: transform 0.12s ease, background 0.18s ease, box-shadow 0.18s ease;
+  text-align: center;
+}
+.btn:hover { background: #000; transform: translateY(-1px); box-shadow: var(--shadow); }
+.btn:active { transform: translateY(0); }
+.btn:disabled { opacity: 0.45; cursor: default; transform: none; box-shadow: none; }
+
+.btn-blue { background: var(--blue); color: #fff; }
+.btn-blue:hover { background: var(--blue-deep); }
+
+.btn-ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+.btn-ghost:hover { background: var(--paper-sunk); color: var(--ink); }
+
+.btn-sm { padding: 8px 15px; font-size: 13px; }
+.btn-block { width: 100%; }
+
+/* ---------------- Cards ---------------- */
+.card {
+  background: var(--paper-card); border: 1px solid var(--line-soft);
+  border-radius: var(--radius-lg); padding: 24px;
+  box-shadow: var(--shadow-sm);
+}
+.card-hover { transition: transform 0.22s cubic-bezier(.2,.8,.2,1), box-shadow 0.22s ease; }
+.card-hover:hover { transform: translateY(-4px); box-shadow: var(--shadow); }
+
+.card h3 { margin-bottom: 6px; }
+
+.card-link { display: block; }
+.card-arrow { color: var(--blue); font-weight: 700; font-size: 14px; margin-top: 12px; display: inline-block; transition: transform 0.2s ease; }
+.card-hover:hover .card-arrow { transform: translateX(4px); }
+
+/* Stat block -- big serif number over a small label */
+.stat-num { font-family: var(--display); font-size: clamp(2rem, 5vw, 3rem); line-height: 1; font-variation-settings: "SOFT" 30, "WONK" 1; }
+.stat-label { font-size: 12px; font-weight: 650; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); margin-top: 8px; }
+
+/* ---------------- Marquee ----------------
+   The scrolling band from Luna. The track holds the content twice and
+   translates by exactly -50%, so the second copy lands precisely where
+   the first began -- that's what makes the loop seamless instead of
+   visibly snapping back. */
+.marquee {
+  overflow: hidden; white-space: nowrap;
+  background: var(--ink); color: var(--paper);
+  padding: 16px 0; user-select: none;
+}
+.marquee-track { display: inline-flex; align-items: center; animation: marquee 26s linear infinite; }
+.marquee span {
+  font-family: var(--display); font-size: clamp(1.1rem, 2.4vw, 1.8rem);
+  font-weight: 600; padding: 0 22px; font-variation-settings: "SOFT" 40, "WONK" 1;
+}
+.marquee span::after { content: "●"; margin-left: 44px; color: var(--butter); font-size: 0.55em; vertical-align: middle; }
+@keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+.marquee:hover .marquee-track { animation-play-state: paused; }
+
+.marquee-light { background: var(--blue); color: #fff; }
+
+/* ---------------- Scroll reveal ---------------- */
+.reveal { opacity: 0; transform: translateY(24px); transition: opacity 0.7s ease, transform 0.7s cubic-bezier(.2,.8,.2,1); }
+.reveal.in { opacity: 1; transform: none; }
+.reveal-d1 { transition-delay: 0.08s; }
+.reveal-d2 { transition-delay: 0.16s; }
+.reveal-d3 { transition-delay: 0.24s; }
+
+/* ---------------- Forms ---------------- */
+label { display: block; font-size: 12px; font-weight: 650; letter-spacing: 0.04em; color: var(--ink-2); margin: 14px 0 6px; }
+input, select, textarea {
+  width: 100%; font-family: var(--body); font-size: 14px; color: var(--ink);
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 14px; padding: 11px 14px;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+input:focus, select:focus, textarea:focus {
+  outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash);
+}
+textarea { min-height: 88px; resize: vertical; line-height: 1.55; }
+input::placeholder, textarea::placeholder { color: var(--ink-3); }
+
+/* ---------------- Pills / badges ---------------- */
+.pill {
+  display: inline-block; padding: 4px 12px; border-radius: 999px;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+  border: 1px solid transparent;
+}
+.pill-relaxed { background: var(--relaxed); color: var(--good); border-color: #d6e4d6; }
+.pill-sleepy  { background: var(--sleepy); color: #3a3a44; }
+.pill-angry   { background: var(--angry); color: #4a3600; }
+.pill-urgent  { background: var(--urgent); color: #06263d; }
+
+.badge {
+  display: inline-block; font-size: 10px; padding: 2px 9px; border-radius: 999px;
+  text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700;
+}
+.badge-high   { background: #e2f4e8; color: #2c7a4b; }
+.badge-medium { background: #fdf0d8; color: #99660a; }
+.badge-low    { background: #fae3e2; color: #b03a35; }
+.badge-manual { background: var(--blue-wash); color: var(--blue-deep); }
+
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex-shrink: 0; display: inline-block; }
+.dot.online { background: var(--good); }
+
+.status-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  background: var(--paper-card); border: 1px solid var(--line);
+  border-radius: 999px; padding: 6px 14px; font-size: 12px; font-weight: 600; color: var(--ink-2);
+}
+
+/* ---------------- Task list ---------------- */
+.task {
+  display: flex; align-items: flex-start; gap: 14px;
+  padding: 15px 0; border-bottom: 1px solid var(--line-soft);
+}
+.task:last-child { border-bottom: none; }
+.task input[type=checkbox] {
+  width: 20px; height: 20px; margin-top: 2px; flex-shrink: 0;
+  accent-color: var(--blue); cursor: pointer;
+}
+.task-body { flex: 1; min-width: 0; }
+.task-title { font-weight: 650; font-size: 15px; cursor: pointer; }
+.task-title:hover { color: var(--blue-deep); }
+.task.done .task-title { text-decoration: line-through; color: var(--ink-3); }
+.task-meta { font-size: 12.5px; color: var(--ink-2); margin-top: 3px; }
+.task-quote {
+  font-size: 12.5px; color: var(--ink-2); font-style: italic; margin-top: 10px;
+  padding: 10px 13px; background: var(--paper); border-radius: 12px;
+  border-left: 3px solid var(--line);
+}
+.task-actions { display: flex; gap: 2px; flex-shrink: 0; }
+.icon-btn {
+  background: transparent; border: none; color: var(--ink-3); cursor: pointer;
+  font-size: 15px; padding: 5px 9px; border-radius: 9px; width: auto;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+.icon-btn:hover { color: var(--ink); background: var(--paper-sunk); }
+
+.due-overdue { color: var(--danger); font-weight: 700; }
+.due-soon { color: var(--soon); font-weight: 700; }
+.low-conf-note { font-size: 11.5px; color: var(--danger); margin-top: 5px; font-weight: 600; }
+
+.empty { color: var(--ink-3); font-size: 14px; padding: 18px 0; text-align: center; }
+
+/* ---------------- Robot screen ---------------- */
+.screen-bezel {
+  border-radius: 50%; overflow: hidden; background: #000;
+  border: 7px solid #191817; box-shadow: var(--shadow), inset 0 0 0 2px rgba(255,255,255,0.05);
+  aspect-ratio: 1; width: 100%;
+}
+.screen-bezel canvas { width: 100%; height: 100%; display: block; }
+
+#robot-3d, .robot-3d { width: 100%; aspect-ratio: 1; cursor: grab; }
+#robot-3d:active, .robot-3d:active { cursor: grabbing; }
+
+/* ---------------- Footer ---------------- */
+.footer { background: var(--ink); color: #cfc4b3; padding: 60px 0 34px; margin-top: 60px; }
+.footer h4 { font-family: var(--body); font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: #8d8171; margin-bottom: 14px; font-weight: 700; }
+.footer a { color: #cfc4b3; font-size: 14px; display: block; padding: 4px 0; transition: color 0.15s ease; }
+.footer a:hover { color: #fff; }
+.footer .brand { color: var(--paper); margin-bottom: 12px; }
+.footer .brand-dot { background: var(--paper); }
+.footer .brand-dot i { background: var(--ink); box-shadow: 8px 0 0 var(--ink); }
+.footer-bottom { border-top: 1px solid #3a3229; margin-top: 34px; padding-top: 20px; font-size: 12px; color: #8d8171; }
+
+/* ---------------- Charts (hand-rolled, no library) ---------------- */
+.bars { display: flex; align-items: flex-end; gap: 6px; height: 150px; margin-top: 10px; }
+.bar-col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px; min-width: 0; }
+.bar {
+  width: 100%; background: var(--blue); border-radius: 6px 6px 3px 3px; min-height: 3px;
+  transition: height 0.8s cubic-bezier(.2,.8,.2,1), background 0.2s ease;
+}
+.bar:hover { background: var(--blue-deep); }
+.bar-label { font-size: 9.5px; color: var(--ink-3); white-space: nowrap; }
+
+.meter { height: 9px; background: var(--paper-sunk); border-radius: 999px; overflow: hidden; }
+.meter > i { display: block; height: 100%; background: var(--blue); border-radius: 999px; transition: width 0.9s cubic-bezier(.2,.8,.2,1); }
+
+/* ---------------- Accessibility ----------------
+   Everything above leans on motion. Anyone who's asked their OS to
+   reduce motion (vestibular disorders, migraine triggers, or just
+   preference) should get the full content immediately and statically,
+   not a stripped-down page. So: kill the animation, keep the layout. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  .reveal { opacity: 1; transform: none; }
+  .marquee-track { animation: none; }
+}
+
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }

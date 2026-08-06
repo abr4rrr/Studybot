@@ -1,0 +1,385 @@
+{% extends "base.html" %}
+{% block title %}Inside StudyBot &middot; StudyBot{% endblock %}
+
+{% block head %}
+<style>
+  .inside-hero { padding: clamp(38px, 6vw, 70px) 0 18px; }
+
+  /* ---------- Exploded scroll rig ----------
+     A tall scroll track with a sticky viewport pinned inside it. How far
+     you've scrolled through the track maps to how far the robot opens. */
+  .explode-track { position: relative; }
+  .explode-stage {
+    position: sticky; top: var(--nav-h);
+    height: calc(100vh - var(--nav-h));
+    display: grid; place-items: center; overflow: hidden;
+  }
+  .explode-canvas-wrap {
+    position: relative; width: min(620px, 92vw); height: min(620px, 68vh);
+  }
+  #exploded-3d { width: 100%; height: 100%; cursor: grab; }
+  #exploded-3d:active { cursor: grabbing; }
+
+  .explode-status { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--ink-3); }
+
+  .explode-hud {
+    position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%);
+    text-align: center; z-index: 4; width: 100%;
+  }
+  .explode-bar { width: 170px; height: 4px; background: var(--paper-sunk); border-radius: 999px; margin: 0 auto; overflow: hidden; }
+  .explode-bar > i { display: block; height: 100%; width: 0%; background: var(--blue); border-radius: 999px; }
+
+  .scroll-cue { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); font-size: 11.5px; color: var(--ink-3); z-index: 4; transition: opacity 0.3s ease; }
+  .scroll-cue.gone { opacity: 0; }
+
+  /* ---------- Component detail cards ---------- */
+  .part {
+    background: var(--paper-card); border: 1px solid var(--line-soft); border-left: 3px solid var(--line);
+    border-radius: var(--radius); padding: 18px 20px; margin-bottom: 12px; cursor: pointer;
+    transition: border-left-color 0.25s ease, transform 0.25s cubic-bezier(.2,.8,.2,1), box-shadow 0.25s ease;
+  }
+  .part:hover, .part.open { border-left-color: var(--blue); transform: translateX(3px); box-shadow: var(--shadow-sm); }
+  .part-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .part-name { font-family: var(--display); font-size: 19px; font-weight: 600; }
+  .part-tag { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); white-space: nowrap; }
+  .part-body { max-height: 0; overflow: hidden; transition: max-height 0.35s ease, margin-top 0.35s ease; }
+  .part.open .part-body { max-height: 520px; margin-top: 12px; }
+  .part-body p { font-size: 14px; color: var(--ink-2); margin: 0 0 8px; }
+  .part-spec { font-size: 12.5px; color: var(--ink-3); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+
+  .mode-demo { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .mode-btn {
+    padding: 7px 15px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--paper-card); font-family: var(--body); font-size: 12.5px; font-weight: 650;
+    cursor: pointer; color: var(--ink-2); transition: all 0.18s ease; width: auto;
+  }
+  .mode-btn:hover { border-color: var(--ink-3); color: var(--ink); }
+  .mode-btn.active { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+
+  .spec-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  .spec-table td { padding: 11px 0; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
+  .spec-table td:first-child { color: var(--ink-3); width: 40%; font-weight: 600; }
+  .spec-table tr:last-child td { border-bottom: none; }
+
+  .note-approx { background: #fdf3e0; border-left: 3px solid var(--butter); border-radius: 12px; padding: 14px 16px; font-size: 13px; color: var(--ink-2); }
+
+  /* Reduced motion: pinning + scroll-driven animation is exactly what
+     causes trouble, so drop the rig and show a plain static viewer. */
+  @media (prefers-reduced-motion: reduce) {
+    .explode-track { height: auto !important; }
+    .explode-stage { position: relative; top: 0; height: auto; padding: 20px 0; }
+  }
+</style>
+{% endblock %}
+
+{% block body %}
+
+<header class="inside-hero">
+  <div class="wrap reveal">
+    <div class="eyebrow">The hardware</div>
+    <h1 style="max-width:14ch;">Inside StudyBot.</h1>
+    <p class="lede">Scroll to take it apart. A 3D-printed shell, a round AMOLED for a face, a microphone that listens to class, and an ESP32-S3 running all of it.</p>
+  </div>
+</header>
+
+<div class="marquee marquee-light">
+  <div class="marquee-track">
+    <span>ESP32-S3</span><span>466&times;466 AMOLED</span><span>dual mic array</span><span>microSD</span><span>WiFi</span>
+    <span>ESP32-S3</span><span>466&times;466 AMOLED</span><span>dual mic array</span><span>microSD</span><span>WiFi</span>
+  </div>
+</div>
+
+<!-- Track height sets how much scrolling it takes to fully open. -->
+<div class="explode-track" id="explode-track" style="height: 250vh;">
+  <div class="explode-stage">
+    <div class="explode-canvas-wrap" id="stage-wrap">
+      <div class="scroll-cue" id="scroll-cue">&darr; keep scrolling to open it up</div>
+      <div id="exploded-3d"></div>
+      <div class="explode-status" id="explode-status">Loading components&hellip;</div>
+
+      <!-- Callout labels removed on purpose: they crowded the model and
+           duplicated the component list further down the page, which can
+           say far more in a readable amount of space. -->
+      <div class="explode-hud">
+        <div class="explode-bar"><i id="explode-bar"></i></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<section class="section-tight">
+  <div class="wrap">
+    <div class="note-approx reveal">
+      <strong>About this diagram:</strong> the shell parts are the real print files, so their shapes and fit are accurate. The internals are simple stand-ins at real component sizes, but their <em>positions</em> were checked rather than guessed. Each one is collision-tested against the actual printed geometry, so nothing shown here passes through a wall. The measured head cavity is 50&nbsp;mm across at display height with about 22&nbsp;mm of depth behind the board; the body is not an open cavity, only a narrow internal channel, which is why everything lives in the head.
+    </div>
+  </div>
+</section>
+
+<section class="section" style="padding-top:20px;">
+  <div class="wrap grid grid-2" style="gap:34px; align-items:start;">
+
+    <div>
+      <h2 class="reveal" style="margin-bottom:16px;">What each part does</h2>
+
+      <div class="part reveal" data-part>
+        <div class="part-head"><span class="part-name">ESP32-S3 board</span><span class="part-tag">Compute</span></div>
+        <div class="part-body">
+          <p>A Waveshare ESP32-S3-Touch-AMOLED-1.75: the whole computer, screen, microphones and charging circuit on one board. Dual-core, WiFi and Bluetooth built in, with PSRAM the display code depends on.</p>
+          <p>It does everything on the robot: draws the eyes, reads touch, runs the web server, records audio, and keeps the focus timer ticking even if your laptop drops off WiFi mid-session.</p>
+          <p class="part-spec">ESP32-S3 &middot; WiFi + BT &middot; USB-C &middot; onboard LiPo charging</p>
+        </div>
+      </div>
+
+      <div class="part reveal" data-part>
+        <div class="part-head"><span class="part-name">1.75" round AMOLED</span><span class="part-tag">The face</span></div>
+        <div class="part-body">
+          <p>466&times;466 pixels over QSPI, driven by a CO5300 controller. Every frame is drawn into a PSRAM buffer and pushed whole rather than updating only what changed.</p>
+          <p>That's not laziness. This controller needs partial updates to start on even pixel boundaries, and getting it subtly wrong tore black lines across the eyes. Full frames make the problem structurally impossible.</p>
+          <p class="part-spec">466&times;466 &middot; CO5300 &middot; QSPI &middot; capacitive touch</p>
+        </div>
+      </div>
+
+      <div class="part reveal" data-part>
+        <div class="part-head"><span class="part-name">Dual microphone array</span><span class="part-tag">Listening</span></div>
+        <div class="part-body">
+          <p>Two MEMS microphones through an ES7210 codec, recording 16&nbsp;kHz 16-bit mono WAV straight to the card, deliberately the exact format Whisper wants, so nothing needs converting later.</p>
+          <p>The register init sequence was ported from Espressif's reference driver rather than guessed. Audio codecs fail silently when misconfigured: you get a file full of zeros and no error explaining why.</p>
+          <p class="part-spec">ES7210 codec &middot; 16 kHz &middot; 16-bit mono WAV</p>
+        </div>
+      </div>
+
+      <div class="part reveal" data-part>
+        <div class="part-head"><span class="part-name">microSD card</span><span class="part-tag">Storage</span></div>
+        <div class="part-body">
+          <p>Recording to a card instead of streaming over WiFi means a 50-minute lecture doesn't depend on the network staying up the whole time. The file is fetched later over HTTP once you're back at your laptop.</p>
+          <p>There's no external card slot. The head back is solid apart from the speaker grille, so reaching the card means separating the two printed head halves. They're already separate parts, so it's a disassembly step rather than a redesign.</p>
+          <p>That matters less than it sounds, because files are named <span class="part-spec">/lecture_N.wav</span> and can be listed, downloaded and deleted over WiFi. In normal use the card never comes out at all.</p>
+          <p class="part-spec">GET /files &middot; GET /files/&lt;name&gt; &middot; DELETE /files/&lt;name&gt;</p>
+        </div>
+      </div>
+
+      <div class="part reveal" data-part>
+        <div class="part-head"><span class="part-name">Button &amp; touch screen</span><span class="part-tag">Controls</span></div>
+        <div class="part-body">
+          <p>The onboard button starts and stops recording without needing a laptop: press once to begin the lecture, once again to end it.</p>
+          <p>The screen itself is the other control. A single tap gets a reaction from whichever expression it's wearing; a double-tap or a five-second hold opens a control centre for brightness, volume and WiFi.</p>
+          <p class="part-spec">tap = react &middot; double-tap / 5s hold = control centre</p>
+        </div>
+      </div>
+
+      <div class="part reveal" data-part>
+        <div class="part-head"><span class="part-name">Speaker</span><span class="part-tag">Output</span></div>
+        <div class="part-body">
+          <p>A small rounded-rectangle driver on a twisted pair, plugging into the <span class="part-spec">SPK</span> connector on the board. It sits directly behind the perforated grille in the back of the head, firing straight out through it.</p>
+          <p>The grille isn't decorative: mapping the printed head back at 1.5&nbsp;mm resolution shows a deliberate diamond of holes, about 29&nbsp;mm across and 20&nbsp;mm tall, centred at exactly display height. The shell was designed around a speaker of roughly that size, so that's what's modelled here.</p>
+          <p>Wired but deliberately silent. A study companion that beeps at you is a study companion you turn off. The whole premise is that it communicates by expression, not interruption. The obvious future use is a soft chime when a focus session ends, which is information you asked for rather than a notification you didn't.</p>
+          <p class="part-spec">SPK connector &middot; currently unused by the firmware</p>
+        </div>
+      </div>
+
+      <div class="part reveal" data-part>
+        <div class="part-head"><span class="part-name">LiPo battery</span><span class="part-tag">Power</span></div>
+        <div class="part-body">
+          <p>Charging circuitry is built into the board, so a single USB-C cable both powers and charges it. Running on battery is what makes it a desk object rather than a tethered gadget.</p>
+          <p class="part-spec">USB-C &middot; onboard charging &middot; runs untethered</p>
+        </div>
+      </div>
+
+      <div class="part reveal" data-part>
+        <div class="part-head"><span class="part-name">3D-printed shell</span><span class="part-tag">Body</span></div>
+        <div class="part-body">
+          <p>The "Neo" body from the Deskimon project: a padded jacket, hood and headphones over a cream head. Printed in PLA in separate colours. The STL files were shared directly by their creator, so the licensing is settled rather than assumed.</p>
+          <p>Neo uses the same printed head as its sibling Poko, which is convenient: the display aperture, the speaker grille and the internal cavity are identical, so the electronics layout carries over unchanged.</p>
+          <p>Only the body design is borrowed. Every line of firmware (eyes, touch handling, web server, recorder, the focus timer) was written from scratch for this project.</p>
+          <p class="part-spec">PLA &middot; 6 printed parts &middot; ~73 &times; 71 &times; 100 mm</p>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card reveal" style="position:sticky; top:calc(var(--nav-h) + 20px);">
+        <h3>Try the expressions</h3>
+        <p class="tiny muted" style="margin-bottom:14px;">Same drawing code as the firmware: matching shapes, colours and blink behaviour.</p>
+        <div class="screen-bezel" style="max-width:220px; margin:0 auto 16px;">
+          <canvas id="demo-screen" width="466" height="466"></canvas>
+        </div>
+        <div class="mode-demo">
+          <button class="mode-btn active" data-mode="relaxed">relaxed</button>
+          <button class="mode-btn" data-mode="sleepy">sleepy</button>
+          <button class="mode-btn" data-mode="angry">angry</button>
+          <button class="mode-btn" data-mode="urgent">urgent</button>
+        </div>
+        <div style="margin-top:16px; border-top:1px solid var(--line-soft); padding-top:14px;">
+          <div class="tiny muted">And during a focus session:</div>
+          <button class="mode-btn" id="demo-timer" style="margin-top:8px; width:100%;">show the focus timer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section-tight" style="background:var(--paper-sunk); border-top:1px solid var(--line); border-bottom:1px solid var(--line);">
+  <div class="wrap grid grid-2" style="gap:36px; align-items:start;">
+    <div class="reveal">
+      <div class="eyebrow">Specification</div>
+      <h2>Build sheet</h2>
+      <p class="lede">Priced and sourced in Bangladesh, verified against real shop listings rather than estimated.</p>
+    </div>
+    <div class="card reveal reveal-d1">
+      <table class="spec-table">
+        <tr><td>Board</td><td>Waveshare ESP32-S3-Touch-AMOLED-1.75</td></tr>
+        <tr><td>Display</td><td>1.75" round AMOLED, 466&times;466, CO5300</td></tr>
+        <tr><td>Audio in</td><td>Dual MEMS mics via ES7210</td></tr>
+        <tr><td>Storage</td><td>microSD card</td></tr>
+        <tr><td>Power</td><td>USB-C, onboard LiPo charging</td></tr>
+        <tr><td>Shell</td><td>Deskimon "Neo", PLA, 6 parts</td></tr>
+        <tr><td>Total cost</td><td>~&#2547;3,500&ndash;4,000</td></tr>
+      </table>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/js/eye-screen.js"></script>
+<script>
+// ---- component accordion ----
+$$('[data-part]').forEach(part => {
+  part.addEventListener('click', () => {
+    const wasOpen = part.classList.contains('open');
+    $$('[data-part]').forEach(p => p.classList.remove('open'));
+    if (!wasOpen) part.classList.add('open');
+  });
+});
+
+// ---- eye demo (its own canvas, shown flat in the sidebar) ----
+const demoScreen = mountEyeScreen($('demo-screen'));
+$$('.mode-btn[data-mode]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    $$('.mode-btn[data-mode]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    demoScreen.setMode(btn.dataset.mode);
+    stopTimerDemo();
+  });
+});
+
+// ---- focus-timer demo ----
+// Draws the same ring the firmware draws, on the same canvas, so the
+// sidebar can show what the robot looks like mid-session.
+let timerDemoId = null;
+function stopTimerDemo() {
+  if (timerDemoId) { cancelAnimationFrame(timerDemoId); timerDemoId = null; }
+  $('demo-timer').classList.remove('active');
+}
+function startTimerDemo() {
+  stopTimerDemo();
+  $('demo-timer').classList.add('active');
+  $$('.mode-btn[data-mode]').forEach(b => b.classList.remove('active'));
+
+  const canvas = $('demo-screen');
+  const ctx = canvas.getContext('2d');
+  const W = 466, cx = W / 2, cy = W / 2, radius = 190, thickness = 34;
+  const total = 1500;
+  let remaining = 930;              // 15:30, matching the reference design
+  let last = performance.now();
+
+  function frame(now) {
+    if (now - last >= 1000) { remaining = Math.max(0, remaining - 1); last = now; }
+
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, W);
+
+    const arc = (from, sweep, color) => {
+      ctx.beginPath();
+      ctx.strokeStyle = color; ctx.lineWidth = thickness; ctx.lineCap = 'round';
+      ctx.arc(cx, cy, radius, from, from + sweep);
+      ctx.stroke();
+    };
+    arc(0, Math.PI * 2, 'rgb(38,36,33)');
+    const frac = remaining / total;
+    if (frac > 0.001) arc(-Math.PI / 2, Math.PI * 2 * frac, 'rgb(245,158,35)');
+
+    ctx.fillStyle = 'rgb(150,145,138)';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '600 34px Inter, sans-serif';
+    ctx.fillText(`${Math.round(total / 60)} MIN`, cx, cy - 76);
+
+    ctx.fillStyle = '#fff';
+    ctx.font = '700 104px Inter, sans-serif';
+    const mm = String(Math.floor(remaining / 60)).padStart(2, '0');
+    const ss = String(remaining % 60).padStart(2, '0');
+    ctx.fillText(`${mm}:${ss}`, cx, cy);
+
+    ctx.fillStyle = 'rgb(245,158,35)';
+    ctx.font = '600 32px Inter, sans-serif';
+    ctx.fillText('FOCUS', cx, cy + 92);
+
+    timerDemoId = requestAnimationFrame(frame);
+  }
+  timerDemoId = requestAnimationFrame(frame);
+}
+$('demo-timer').addEventListener('click', () => {
+  if (timerDemoId) { stopTimerDemo(); demoScreen.setMode('relaxed'); $$('.mode-btn[data-mode]')[0].classList.add('active'); }
+  else startTimerDemo();
+});
+
+// ---- separate canvas feeding the exploded model's face ----
+const explodedEyeCanvas = document.createElement('canvas');
+explodedEyeCanvas.width = 466; explodedEyeCanvas.height = 466;
+mountEyeScreen(explodedEyeCanvas);
+window.__explodedEyeCanvas = explodedEyeCanvas;
+</script>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import { mountExplodedView } from '/static/js/exploded.js';
+
+const statusEl = document.getElementById('explode-status');
+const wrap = document.getElementById('stage-wrap');
+const track = document.getElementById('explode-track');
+const cue = document.getElementById('scroll-cue');
+
+const viewer = await mountExplodedView({
+  container: document.getElementById('exploded-3d'),
+  eyeCanvas: window.__explodedEyeCanvas,
+  onProgress: (p) => { if (statusEl) statusEl.textContent = `Loading components… ${Math.round(p * 100)}%`; },
+  onReady: () => { if (statusEl) statusEl.remove(); },
+  onError: (err, file) => { if (statusEl) statusEl.textContent = `Could not load ${file}.`; },
+});
+
+// ---- scroll drives the explosion ----
+// Progress is measured through the tall track: 0 when its top reaches
+// the sticky point, 1 when its bottom does. Using the track (not raw
+// window scroll) keeps this correct regardless of what's above or below
+// it on the page.
+function trackProgress() {
+  const rect = track.getBoundingClientRect();
+  const usable = rect.height - window.innerHeight;
+  if (usable <= 0) return 0;
+  return Math.max(0, Math.min(1, -rect.top / usable));
+}
+
+function onScroll() {
+  const p = trackProgress();
+  // Ease-in-out so the first and last stretch of scrolling feel less
+  // twitchy than a raw linear mapping.
+  const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+  viewer.setExplode(eased);
+  document.getElementById('explode-bar').style.width = (p * 100) + '%';
+  cue.classList.toggle('gone', p > 0.04);
+}
+
+window.addEventListener('scroll', onScroll, { passive: true });
+window.addEventListener('resize', onScroll);
+onScroll();
+
+// Reduced motion: no scroll pinning, so just show it partly open and static.
+if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  viewer.setExplode(0.55);
+}
+</script>
+{% endblock %}

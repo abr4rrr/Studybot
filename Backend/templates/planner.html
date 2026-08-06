@@ -1,0 +1,266 @@
+{% extends "base.html" %}
+{% block title %}Planner &middot; StudyBot{% endblock %}
+
+{% block head %}
+<style>
+  .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 22px; }
+  .tab {
+    background: none; border: none; padding: 11px 16px; cursor: pointer;
+    font-family: var(--body); font-size: 14px; font-weight: 600; color: var(--ink-3);
+    border-bottom: 2px solid transparent; margin-bottom: -1px; border-radius: 0;
+  }
+  .tab.active { color: var(--ink); border-bottom-color: var(--blue); }
+  .tab:hover { color: var(--ink); }
+  .panel { display: none; } .panel.active { display: block; }
+  .planner-grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 24px; align-items: start; }
+  @media (max-width: 900px) { .planner-grid { grid-template-columns: 1fr; } }
+  .toggle-done { font-size: 12.5px; color: var(--blue); font-weight: 650; cursor: pointer; }
+  .edit-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .edit-actions .btn { flex: 1; }
+</style>
+{% endblock %}
+
+{% block body %}
+<section class="section">
+  <div class="wrap">
+    <div class="reveal" style="margin-bottom:26px;">
+      <div class="eyebrow">Planner</div>
+      <h1 style="font-size:clamp(2rem,5vw,3.2rem);">Everything you owe.</h1>
+      <p class="lede">Tasks pulled out of lectures land here automatically. Anything the AI missed, add yourself. The robot counts both the same.</p>
+    </div>
+
+    <div class="tabs reveal">
+      <button class="tab active" data-tab="tasks">Tasks</button>
+      <button class="tab" data-tab="exams">Exams</button>
+    </div>
+
+    <!-- ---------------- Tasks ---------------- -->
+    <div class="panel active" id="panel-tasks">
+      <div class="planner-grid">
+        <div class="card reveal">
+          <div class="between" style="margin-bottom:8px;">
+            <h3 style="margin:0;">Task list</h3>
+            <span class="toggle-done" id="toggle-done">Show completed</span>
+          </div>
+          <div id="task-list"><div class="empty">Loading&hellip;</div></div>
+        </div>
+
+        <div class="card reveal reveal-d1">
+          <h3>Add a task</h3>
+          <p class="tiny muted">For anything a lecture didn't mention.</p>
+          <label for="m-subject">Subject</label>
+          <input id="m-subject" placeholder="e.g. Physics">
+          <label for="m-title">Task</label>
+          <input id="m-title" placeholder="e.g. Chapter 4 problem set">
+          <label for="m-due">Due date</label>
+          <input id="m-due" type="date">
+          <label for="m-format">Submission format</label>
+          <input id="m-format" placeholder="e.g. PDF on ManageBac">
+          <button class="btn btn-blue btn-block" id="add-btn" style="margin-top:18px;">Add task</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ---------------- Exams ---------------- -->
+    <div class="panel" id="panel-exams">
+      <div class="planner-grid">
+        <div class="card reveal">
+          <h3>Upcoming exams</h3>
+          <div id="exam-list"><div class="empty">Loading&hellip;</div></div>
+        </div>
+
+        <div class="card reveal reveal-d1">
+          <h3>Add an exam</h3>
+          <p class="tiny muted">Exams are tracked separately. They don't get "submitted", so they don't drive the robot's task count.</p>
+          <label for="e-subject">Subject</label>
+          <input id="e-subject" placeholder="e.g. Chemistry">
+          <label for="e-title">What is it</label>
+          <input id="e-title" placeholder="e.g. Unit 5 test">
+          <label for="e-date">Date</label>
+          <input id="e-date" type="date">
+          <label for="e-notes">Notes</label>
+          <textarea id="e-notes" placeholder="Topics covered, what to revise&hellip;"></textarea>
+          <button class="btn btn-blue btn-block" id="add-exam-btn" style="margin-top:18px;">Add exam</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let showDone = false;
+let editingId = null;
+const expandedQuotes = new Set();
+let currentTasks = [];
+
+// ---- tabs ----
+$$('.tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    $$('.tab').forEach(b => b.classList.remove('active'));
+    $$('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    $('panel-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+// ---- tasks ----
+function confidenceBadge(t) {
+  if (t.confidence === 'manual') return `<span class="badge badge-manual">manual</span>`;
+  const cls = { high: 'badge-high', medium: 'badge-medium', low: 'badge-low' }[t.confidence] || 'badge-medium';
+  return `<span class="badge ${cls}">${esc(t.confidence)}</span>`;
+}
+
+function renderTask(t) {
+  const due = t.due_date ? t.due_date : (t.due_date_raw ? `unresolved: "${esc(t.due_date_raw)}"` : 'no deadline stated');
+  const lowConf = t.confidence === 'low'
+    ? `<div class="low-conf-note">Low confidence: possibly a Whisper mishearing, worth checking against the lecture.</div>` : '';
+  const quote = expandedQuotes.has(t.id) ? `<div class="task-quote">"${esc(t.source_quote)}"</div>` : '';
+  return `
+    <div class="task ${t.done ? 'done' : ''}">
+      <input type="checkbox" ${t.done ? 'checked' : ''} data-id="${t.id}">
+      <div class="task-body">
+        <div class="task-title" data-quote="${t.id}">${esc(t.subject)}: ${esc(t.title)} ${confidenceBadge(t)}</div>
+        <div class="task-meta"><span class="${dueUrgencyClass(t.due_date, t.done)}">due ${esc(due)}</span>${t.submission_format ? ' &middot; ' + esc(t.submission_format) : ''}</div>
+        ${lowConf}${quote}
+      </div>
+      <div class="task-actions">
+        <button class="icon-btn edit-btn" data-id="${t.id}" title="Edit">&#9998;</button>
+        <button class="icon-btn delete-btn" data-id="${t.id}" title="Delete">&#10005;</button>
+      </div>
+    </div>`;
+}
+
+function renderEditForm(t) {
+  return `
+    <div class="task">
+      <div class="task-body">
+        <label>Subject</label><input class="edit-subject" value="${esc(t.subject)}">
+        <label>Task</label><input class="edit-title" value="${esc(t.title)}">
+        <label>Due date</label><input class="edit-due" type="date" value="${t.due_date || ''}">
+        <label>Submission format</label><input class="edit-format" value="${esc(t.submission_format || '')}">
+        <div class="edit-actions">
+          <button class="btn btn-blue btn-sm save-edit" data-id="${t.id}">Save</button>
+          <button class="btn btn-ghost btn-sm cancel-edit">Cancel</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderTaskList() {
+  const list = $('task-list');
+  if (!currentTasks.length) {
+    list.innerHTML = `<div class="empty">Nothing here${showDone ? '' : '. Nice.'}</div>`;
+    return;
+  }
+  list.innerHTML = currentTasks.map(t => t.id === editingId ? renderEditForm(t) : renderTask(t)).join('');
+  wireTasks();
+}
+
+function wireTasks() {
+  const list = $('task-list');
+  $$('input[type=checkbox]', list).forEach(cb => cb.addEventListener('change', async () => {
+    await postJSON(`/api/tasks/${cb.dataset.id}/done`, { done: cb.checked });
+    loadTasks();
+  }));
+  $$('[data-quote]', list).forEach(el => el.addEventListener('click', () => {
+    const id = Number(el.dataset.quote);
+    expandedQuotes.has(id) ? expandedQuotes.delete(id) : expandedQuotes.add(id);
+    renderTaskList();
+  }));
+  $$('.edit-btn', list).forEach(b => b.addEventListener('click', () => { editingId = Number(b.dataset.id); renderTaskList(); }));
+  $$('.cancel-edit', list).forEach(b => b.addEventListener('click', () => { editingId = null; renderTaskList(); }));
+  $$('.save-edit', list).forEach(b => b.addEventListener('click', async () => {
+    const box = b.closest('.task-body');
+    const subject = box.querySelector('.edit-subject').value.trim();
+    const title = box.querySelector('.edit-title').value.trim();
+    if (!subject || !title) { alert("Subject and task can't be empty."); return; }
+    await jsonFetch(`/api/tasks/${b.dataset.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        subject, title,
+        due_date: box.querySelector('.edit-due').value || null,
+        submission_format: box.querySelector('.edit-format').value.trim() || null,
+      }),
+    });
+    editingId = null;
+    loadTasks();
+  }));
+  $$('.delete-btn', list).forEach(b => b.addEventListener('click', async () => {
+    if (!confirm("Delete this task? This can't be undone.")) return;
+    await jsonFetch(`/api/tasks/${b.dataset.id}`, { method: 'DELETE' });
+    loadTasks();
+  }));
+}
+
+async function loadTasks() {
+  currentTasks = await (await fetch(`/api/tasks${showDone ? '?all=1' : ''}`)).json();
+  renderTaskList();
+}
+
+$('toggle-done').addEventListener('click', () => {
+  showDone = !showDone;
+  $('toggle-done').textContent = showDone ? 'Hide completed' : 'Show completed';
+  loadTasks();
+});
+
+$('add-btn').addEventListener('click', async () => {
+  const subject = $('m-subject').value.trim(), title = $('m-title').value.trim();
+  if (!subject || !title) { alert('Subject and task are both required.'); return; }
+  $('add-btn').disabled = true;
+  try {
+    await postJSON('/api/tasks', {
+      subject, title,
+      due_date: $('m-due').value || null,
+      submission_format: $('m-format').value.trim() || null,
+    });
+    ['m-subject', 'm-title', 'm-due', 'm-format'].forEach(id => $(id).value = '');
+    loadTasks();
+  } catch (e) { alert(e.message); }
+  $('add-btn').disabled = false;
+});
+
+// ---- exams ----
+async function loadExams() {
+  const exams = await (await fetch('/api/exams')).json();
+  const el = $('exam-list');
+  if (!exams.length) { el.innerHTML = `<div class="empty">No exams yet.</div>`; return; }
+  el.innerHTML = exams.map(x => {
+    const n = daysUntil(x.exam_date);
+    const cls = n < 0 ? '' : (n <= 7 ? 'due-soon' : '');
+    return `
+      <div class="task">
+        <div class="task-body">
+          <div class="task-title">${esc(x.subject)}: ${esc(x.title)}</div>
+          <div class="task-meta"><span class="${cls}">${esc(x.exam_date)} &middot; ${relativeDay(x.exam_date)}</span></div>
+          ${x.notes ? `<div class="task-quote" style="font-style:normal;">${esc(x.notes)}</div>` : ''}
+        </div>
+        <div class="task-actions">
+          <button class="icon-btn del-exam" data-id="${x.id}" title="Delete">&#10005;</button>
+        </div>
+      </div>`;
+  }).join('');
+  $$('.del-exam', el).forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('Delete this exam?')) return;
+    await jsonFetch(`/api/exams/${b.dataset.id}`, { method: 'DELETE' });
+    loadExams();
+  }));
+}
+
+$('add-exam-btn').addEventListener('click', async () => {
+  const subject = $('e-subject').value.trim(), title = $('e-title').value.trim(), date = $('e-date').value;
+  if (!subject || !title || !date) { alert('Subject, title and date are all required.'); return; }
+  $('add-exam-btn').disabled = true;
+  try {
+    await postJSON('/api/exams', { subject, title, exam_date: date, notes: $('e-notes').value.trim() || null });
+    ['e-subject', 'e-title', 'e-date', 'e-notes'].forEach(id => $(id).value = '');
+    loadExams();
+  } catch (e) { alert(e.message); }
+  $('add-exam-btn').disabled = false;
+});
+
+loadTasks();
+loadExams();
+</script>
+{% endblock %}

@@ -1,0 +1,243 @@
+{% extends "base.html" %}
+{% block title %}Lecture Sync &middot; StudyBot{% endblock %}
+
+{% block head %}
+<style>
+  .pipeline { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin: 26px 0 34px; }
+  .step {
+    background: var(--paper-card); border: 1px solid var(--line-soft); border-radius: var(--radius);
+    padding: 18px; position: relative; transition: border-color 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;
+  }
+  .step.active { border-color: var(--blue); box-shadow: 0 0 0 3px var(--blue-wash); transform: translateY(-2px); }
+  .step.done { border-color: var(--sage); }
+  .step-n {
+    width: 25px; height: 25px; border-radius: 50%; background: var(--paper-sunk); color: var(--ink-2);
+    display: grid; place-items: center; font-size: 12px; font-weight: 700; margin-bottom: 10px;
+    transition: background 0.3s ease, color 0.3s ease;
+  }
+  .step.active .step-n { background: var(--blue); color: #fff; }
+  .step.done .step-n { background: var(--sage); color: #fff; }
+  .step-name { font-weight: 700; font-size: 14px; }
+  .step-sub { font-size: 12px; color: var(--ink-2); margin-top: 3px; }
+
+  .sync-grid { display: grid; grid-template-columns: 1fr 1.1fr; gap: 26px; align-items: start; }
+  @media (max-width: 900px) { .sync-grid { grid-template-columns: 1fr; } }
+
+  .file-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 11px 0; border-bottom: 1px solid var(--line-soft); font-size: 14px;
+  }
+  .file-row:last-child { border-bottom: none; }
+  .file-name { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
+
+  #sync-status { font-size: 13.5px; color: var(--ink-2); margin-top: 14px; white-space: pre-wrap; min-height: 20px; }
+  .warn { background: #fdf3e0; border-left: 3px solid var(--butter); border-radius: 12px; padding: 14px 16px; font-size: 13px; color: var(--ink-2); }
+</style>
+{% endblock %}
+
+{% block body %}
+<section class="section">
+  <div class="wrap">
+    <div class="reveal" style="margin-bottom:6px;">
+      <div class="eyebrow">Lecture Sync</div>
+      <h1 style="font-size:clamp(2rem,5vw,3.2rem);">Recording in, deadlines out.</h1>
+      <p class="lede">The robot records the lecture to its SD card. This pulls that file over WiFi, transcribes it locally with Whisper, and asks a language model to find only the assignments that were actually said out loud.</p>
+    </div>
+
+    <div class="pipeline reveal">
+      <div class="step" id="step-1"><div class="step-n">1</div><div class="step-name">Fetch</div><div class="step-sub">Pull the WAV off the robot</div></div>
+      <div class="step" id="step-2"><div class="step-n">2</div><div class="step-name">Transcribe</div><div class="step-sub">Whisper, on this laptop</div></div>
+      <div class="step" id="step-3"><div class="step-n">3</div><div class="step-name">Extract</div><div class="step-sub">Find real assignments</div></div>
+      <div class="step" id="step-4"><div class="step-n">4</div><div class="step-name">Store</div><div class="step-sub">Into your planner</div></div>
+    </div>
+
+    <div class="sync-grid">
+      <div class="card reveal">
+        <h3>Sync a recording</h3>
+        <label for="s-filename">Filename on the device</label>
+        <input id="s-filename" placeholder="e.g. lecture_1.wav">
+        <label for="s-date">Lecture date</label>
+        <input id="s-date" type="date">
+        <p class="tiny muted" style="margin-top:8px;">The date matters: it's what turns "due next Friday" into an actual calendar date.</p>
+        <button class="btn btn-blue btn-block" id="sync-btn" style="margin-top:16px;">Sync now</button>
+        <div id="sync-status"></div>
+      </div>
+
+      <div>
+        <div class="card reveal reveal-d1">
+          <div class="between" style="margin-bottom:6px;">
+            <h3 style="margin:0;">On the robot</h3>
+            <button class="btn btn-ghost btn-sm" id="refresh-files">Refresh</button>
+          </div>
+          <p class="tiny muted">Recordings currently stored on the SD card.</p>
+          <div id="file-list" style="margin-top:8px;"><div class="empty">Not checked yet.</div></div>
+        </div>
+
+        <div class="warn reveal" style="margin-top:16px;">
+          <strong>This takes a while.</strong> Whisper runs on your laptop's CPU, so a full lecture can take several minutes. The request blocks until it's done. That's a deliberate MVP tradeoff for a single user, not an oversight. The honest fix, if it ever matters, is a background job queue rather than a longer timeout.
+        </div>
+
+        <div class="warn reveal" style="margin-top:12px; border-left-color: var(--terracotta);">
+          <strong>It will get things wrong.</strong> Extraction is checked against a verbatim quote from the transcript, shown next to every task in the Planner. Read them. Correcting a mis-heard deadline is the point of the edit button, not a sign something broke.
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function setStep(n, cls) {
+  for (let i = 1; i <= 4; i++) {
+    const el = $('step-' + i);
+    el.classList.remove('active', 'done');
+    if (i < n) el.classList.add('done');
+    if (i === n && cls) el.classList.add(cls);
+  }
+}
+
+function fileRow(name, meta, badge, deletable) {
+  const del = deletable
+    ? `<button class="btn btn-ghost btn-sm del-file" data-name="${esc(name)}"
+               title="Delete this recording from the computer"
+               style="opacity:.6;">Delete</button>`
+    : '';
+  return `<div class="file-row">
+    <span class="file-name">${esc(name)}${meta}${badge}</span>
+    <span style="display:flex; gap:8px;">
+      ${del}
+      <button class="btn btn-ghost btn-sm pick-file" data-name="${esc(name)}">Use</button>
+    </span>
+  </div>`;
+}
+
+// Two sources, deliberately shown together.
+//
+// The robot now uploads recordings by itself and moves them into /sent once
+// the server confirms receipt, so they leave the device listing the moment
+// they arrive. Showing only the device would report "no recordings" while the
+// server was holding the file -- which is exactly what happened. Showing only
+// the server would hide anything recorded before the robot got back on WiFi.
+// Both matter, so both are listed, labelled by where they are.
+async function loadFiles() {
+  const el = $('file-list');
+  el.innerHTML = `<div class="empty">Looking for recordings&hellip;</div>`;
+
+  let html = '';
+
+  // On the server: already uploaded, ready to transcribe. Listed first
+  // because this is where a recording normally is by the time you sit down.
+  try {
+    const srv = await (await fetch('/api/lectures')).json();
+    const files = (srv.files || []);
+    if (files.length) {
+      html += `<div class="empty" style="text-align:left; padding:6px 2px;">On this computer &mdash; ready to transcribe</div>`;
+      html += files.map(f => fileRow(
+        f.name,
+        ` &middot; ${esc(f.duration_text || (f.minutes + ' min'))}`,
+        f.transcribed ? ` &middot; <span style="opacity:.65">already transcribed</span>` : '',
+        true   // only server-side files can be deleted from here
+      )).join('');
+    }
+  } catch (e) { /* fall through to the device list */ }
+
+  // Still on the robot: recorded but not yet uploaded (offline at school, or
+  // an upload that hasn't had its turn yet).
+  try {
+    const dev = await (await fetch('/api/device/files')).json();
+    if (dev.ok && (dev.files || []).length) {
+      html += `<div class="empty" style="text-align:left; padding:10px 2px 6px;">Still on the robot &mdash; not uploaded yet</div>`;
+      html += (dev.files).map(f => {
+        const name = typeof f === 'string' ? f : (f.name || f.file || '');
+        const size = (f && f.size) ? ` &middot; ${(f.size / 1048576).toFixed(1)} MB` : '';
+        // Not deletable from here: this endpoint only manages files on the
+        // server. Deleting from the robot's SD card is a different operation
+        // with different consequences (it may not have been uploaded yet).
+        return fileRow(name, size, '', false);
+      }).join('');
+    }
+  } catch (e) { /* robot offline is normal, not an error worth showing */ }
+
+  el.innerHTML = html || `<div class="empty">No recordings yet. Press the button on the robot to record one &mdash; it uploads itself once it's back on WiFi.</div>`;
+
+  $$('.pick-file', el).forEach(b => b.addEventListener('click', () => {
+    $('s-filename').value = b.dataset.name;
+    $('s-filename').focus();
+  }));
+
+  $$('.del-file', el).forEach(b => b.addEventListener('click', async () => {
+    const name = b.dataset.name;
+    // Confirm before deleting: audio is the one thing here that cannot be
+    // regenerated, and a misplaced click on a row you didn't mean would be
+    // unrecoverable.
+    if (!confirm(`Delete ${name} from this computer?\n\nAny transcript already extracted from it is kept.`)) return;
+    b.disabled = true;
+    try {
+      const r = await fetch(`/api/lectures/${encodeURIComponent(name)}`, { method: 'DELETE' });
+      if (!r.ok) throw new Error((await r.json()).error || 'delete failed');
+      loadFiles();
+    } catch (e) {
+      alert('Could not delete: ' + e.message);
+      b.disabled = false;
+    }
+  }));
+}
+
+$('refresh-files').addEventListener('click', loadFiles);
+
+$('sync-btn').addEventListener('click', async () => {
+  const filename = $('s-filename').value.trim();
+  const lecture_date = $('s-date').value;
+  if (!filename || !lecture_date) { alert('Filename and lecture date are both required.'); return; }
+
+  const btn = $('sync-btn'), status = $('sync-status');
+  btn.disabled = true;
+  setStep(1, 'active');
+
+  // The backend now queues the work and reports which stage it's actually in,
+  // so this shows real progress rather than the timed guesses it used to make.
+  // The job also survives this tab being closed -- transcription runs on the
+  // server either way, and reopening the page can pick the result back up.
+  const STEP_FOR_STAGE = { fetching: 1, transcribing: 2, extracting: 3, storing: 4 };
+
+  try {
+    const start = await postJSON('/api/sync', { filename, lecture_date });
+    status.textContent = 'Queued. You can close this tab -- it keeps running on the server.';
+
+    const data = await new Promise((resolve, reject) => {
+      const poll = setInterval(async () => {
+        let job;
+        try {
+          const r = await fetch(`/api/sync/status/${start.job_id}`);
+          if (!r.ok) throw new Error('could not read job status');
+          job = await r.json();
+        } catch (err) {
+          // A transient network blip should not abandon a job that may be
+          // twenty minutes into transcribing. Keep polling; a genuinely dead
+          // server will simply keep failing and the user can reload.
+          return;
+        }
+        if (job.stage_text) status.textContent = job.stage_text + '...';
+        if (job.stage && STEP_FOR_STAGE[job.stage]) setStep(STEP_FOR_STAGE[job.stage], 'active');
+        if (job.status === 'done')  { clearInterval(poll); resolve(job); }
+        if (job.status === 'error') { clearInterval(poll); reject(new Error(job.error || 'transcription failed')); }
+      }, 2000);
+    });
+
+    setStep(5);
+    status.textContent =
+      `Done. Transcript was ${(data.transcript_chars || 0).toLocaleString()} characters.\n` +
+      `Found ${data.found} assignment(s): ${data.inserted} new, ${data.updated} updated.\n` +
+      (data.found ? 'Check them in the Planner and verify each source quote.' : 'Nothing assignment-shaped was said in this recording.');
+  } catch (e) {
+    setStep(0);
+    status.textContent = 'Error: ' + e.message;
+  }
+  btn.disabled = false;
+});
+
+$('s-date').value = new Date().toISOString().slice(0, 10);
+loadFiles();
+</script>
+{% endblock %}

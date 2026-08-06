@@ -1,0 +1,94 @@
+# Render deployment for the StudyBot backend.
+#
+# Committing this means Render can configure the service from the repository
+# instead of you re-entering settings in a web form and hoping you remember
+# which ones you changed. It is also the only record of WHY the settings are
+# what they are.
+#
+# WHAT MAKES THIS RUNNABLE ON A FREE INSTANCE. Two earlier decisions, both of
+# which looked like they were about something else at the time:
+#
+#   * Transcription moved to Groq, so no Whisper, no torch, no model in RAM.
+#     A free instance has 512MB and could not load one.
+#   * Data moved to Turso, so nothing needs to survive on disk. Render's free
+#     tier cannot attach a persistent disk at all -- the filesystem is wiped
+#     on every deploy and restart.
+#
+# Without both of those this could not be hosted for free at all.
+#
+# THE ONE THING THAT IS GENUINELY EPHEMERAL: uploaded .wav files land on the
+# container's disk and are deleted as soon as they are transcribed, which
+# takes seconds via Groq. A restart inside that window loses one recording.
+# Accepted deliberately -- the alternative is object storage and more moving
+# parts, for a window measured in seconds.
+
+services:
+  - type: web
+    name: studybot
+    runtime: python
+    plan: free
+    region: singapore          # nearest Render region to Bangladesh, and
+                               # ~55ms from the Turso database in Mumbai.
+                               # Server-to-database latency matters more than
+                               # browser-to-server: a page makes several
+                               # queries, but you only load it once.
+
+    rootDir: Backend
+    buildCommand: pip install -r requirements.txt
+
+    # --threads 4: the robot polls every 5 seconds AND uploads recordings that
+    #   take minutes. A single thread would queue those polls behind an upload
+    #   and they would time out -- this was measured happening locally.
+    # --timeout 600: a slow multi-megabyte upload from an ESP32 is normal
+    #   traffic here, not a hung worker. Gunicorn's 30s default would kill it.
+    # -w 1: one process, so the transcription worker thread and its job queue
+    #   live somewhere predictable. Free instances cannot scale out anyway.
+    startCommand: gunicorn -w 1 --threads 4 --timeout 600 --access-logfile - app:app
+
+    # Free web services spin down after 15 minutes without traffic and take
+    # up to a minute to wake. In practice the robot polling every 5 seconds
+    # keeps this awake continuously -- roughly 744 hours a month against the
+    # 750-hour allowance, which fits, but only just. If the robot is off for
+    # long stretches, expect a slow first page load.
+    healthCheckPath: /healthz
+
+    envVars:
+      # Set in the Render dashboard, never here. Anything written into this
+      # file is committed to the repository.
+      - key: GROQ_API_KEY
+        sync: false
+      - key: DEVICE_SECRET
+        sync: false
+      - key: SECRET_KEY
+        sync: false
+      - key: AUTH_PASSWORD_HASH
+        sync: false
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+
+      # Safe to state openly -- these are choices, not secrets.
+      - key: WORKER_ENABLED
+        value: "1"             # THIS instance runs the transcription worker.
+                               # Deliberately not set on a laptop: since the
+                               # database is shared via Turso, two servers see
+                               # one queue, and a laptop that claims a job
+                               # whose .wav is on Render's disk marks it
+                               # `error`. Exactly one instance should be 1.
+      - key: TRANSCRIBER
+        value: groq            # a free instance cannot run Whisper locally
+      - key: FLASK_DEBUG
+        value: "0"             # the Werkzeug debugger is remote code
+                               # execution if it is ever reachable publicly
+      - key: COOKIE_SECURE
+        value: "1"             # Render terminates TLS, so the session cookie
+                               # should never travel over plain HTTP
+      - key: TRUSTED_PROXY
+        value: "1"             # Render sets X-Forwarded-For; without this the
+                               # app sees every request as coming from the
+                               # proxy rather than the real client
+      - key: PYTHON_VERSION
+        value: "3.11.9"        # newer than the 3.9 used locally, which fixes
+                               # the missing hashlib.scrypt that forced the
+                               # weaker pbkdf2 password hash

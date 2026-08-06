@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}StudyBot{% endblock %}</title>
+<meta name="description" content="StudyBot -- a desk robot and study companion that turns your workload into a face.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;0,9..144,700;1,9..144,600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/css/studybot.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='48' fill='%23211b14'/><circle cx='35' cy='55' r='9' fill='%23f6efe3'/><circle cx='65' cy='55' r='9' fill='%23f6efe3'/></svg>">
+{% block head %}{% endblock %}
+</head>
+<body>
+
+{% if demo_mode %}
+<div style="background:#2C3FB8; color:#fff; text-align:center; font-size:13.5px; padding:8px 16px; line-height:1.5;">
+  You're viewing a public demo with sample data, not connected to a real robot or a real student's actual usage. <a href="/about" style="color:#fff; text-decoration:underline;">Read about the real project &rarr;</a>
+</div>
+{% endif %}
+
+<nav class="nav">
+  <div class="wrap nav-inner">
+    <a href="/" class="brand"><span class="brand-dot"><i></i></span>Study<span>Bot</span></a>
+    <button class="nav-toggle" aria-label="Menu" aria-expanded="false"><i></i></button>
+    <div class="nav-links">
+      <a href="/"             class="{{ 'active' if page == 'home' }}">Dashboard</a>
+      <a href="/focus"        class="{{ 'active' if page == 'focus' }}">Focus</a>
+      <a href="/planner"      class="{{ 'active' if page == 'planner' }}">Planner</a>
+      <a href="/journal"      class="{{ 'active' if page == 'journal' }}">Journal</a>
+      <a href="/progress"     class="{{ 'active' if page == 'progress' }}">Progress</a>
+      <a href="/lecture-sync" class="{{ 'active' if page == 'lecture' }}">Lecture Sync</a>
+      <a href="/inside"       class="{{ 'active' if page == 'inside' }}">Inside StudyBot</a>
+      <a href="/about"        class="{{ 'active' if page == 'about' }}">About</a>
+    </div>
+  </div>
+</nav>
+
+{% block body %}{% endblock %}
+
+<footer class="footer">
+  <div class="wrap">
+    <div class="grid grid-4">
+      <div>
+        <div class="brand"><span class="brand-dot"><i></i></span>Study<span style="color:var(--butter)">Bot</span></div>
+        <p style="font-size:13.5px; max-width:26ch;">A desk robot that wears your workload on its face, so you notice it before the deadline does.</p>
+      </div>
+      <div>
+        <h4>The app</h4>
+        <a href="/focus">Focus Mode</a>
+        <a href="/planner">Planner</a>
+        <a href="/journal">Journal</a>
+        <a href="/progress">Progress</a>
+      </div>
+      <div>
+        <h4>The robot</h4>
+        <a href="/inside">Inside StudyBot</a>
+        <a href="/lecture-sync">Lecture Sync</a>
+        <a href="/about">About the project</a>
+      </div>
+      <div>
+        <h4>Project</h4>
+        <p style="font-size:13.5px;">IB MYP Personal Project<br>Built 2026</p>
+      </div>
+    </div>
+    <div class="footer-bottom between">
+      <span>StudyBot &middot; designed and built by Abrar</span>
+      <span>Hardware: ESP32-S3 &middot; Deskimon "Neo" shell</span>
+    </div>
+  </div>
+</footer>
+
+<script src="/static/js/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

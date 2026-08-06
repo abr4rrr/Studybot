@@ -1,0 +1,106 @@
+# ---------------------------------------------------------------------
+# Secrets -- never commit these
+# ---------------------------------------------------------------------
+# .env holds the Groq API key, the device secret, the session signing key,
+# the login password hash and the Turso auth token. A private repository is
+# not protection: once a secret is committed it stays in the git history even
+# after the file is deleted, and it travels with every clone and fork.
+# Keeping it out in the first place is the only easy version of this.
+.env
+.env.*
+!.env.example
+
+# ---------------------------------------------------------------------
+# Data -- yours, and often large
+# ---------------------------------------------------------------------
+# The local database holds real tasks and journal entries.
+*.db
+*.db.backup
+*.sqlite
+*.sqlite3
+
+# Lecture audio: ~1.92 MB per recorded minute, so a single 20-minute lecture
+# is bigger than most repositories should ever be. It also contains a
+# classroom -- a teacher's voice, classmates' voices -- which is not
+# something to publish by accident.
+*.wav
+*.mp3
+*.flac
+Backend/downloaded_lectures/
+Whisper/downloaded_lectures/
+
+# Transcripts, for the same reason as the audio.
+*.transcript.txt
+
+# ---------------------------------------------------------------------
+# Firmware credentials
+# ---------------------------------------------------------------------
+# secrets.h holds the WiFi password, the LAN API key, and DEVICE_SECRET --
+# the token that authenticates the robot to a backend which is about to be
+# reachable from the public internet. studybot_code.ino itself HAS to be
+# committed, which is exactly why these values were moved out of it.
+# secrets.h.example is committed in its place.
+studybot_code/secrets.h
+
+# ---------------------------------------------------------------------
+# Bulk that is not this project
+# ---------------------------------------------------------------------
+# Render re-clones the entire repository on every deploy, and git stores
+# binaries in history permanently -- removing them later means rewriting
+# history. 175MB of the 212MB here has nothing to do with the backend or
+# the firmware, so it is excluded before the first commit rather than
+# regretted after it.
+
+# 84MB of personal study notes, including scanned material from IB HUB that
+# isn't mine to republish.
+Science Knowledge Base/
+
+# 57MB of 3D shell archives. Binary, large, and versioned by filename
+# already -- git gains nothing by tracking them.
+Deskimon Shell/
+
+# IB-provided exemplars and guides (~15MB), which are not my work.
+# My own drafts in the same folder ARE tracked -- see the negations below.
+Documentation/*
+!Documentation/StudyBot_Draft*.docx
+!Documentation/Journal*.docx
+
+# 22MB fork of the backend from 1 Aug, made as a sample-data public demo.
+# The real Backend has since gained Groq, Turso, the job queue and login, so
+# this copy is a week behind and is not what gets deployed. Kept on disk in
+# case the demo idea comes back; not carried in the repository, where it would
+# mostly serve to make it ambiguous which app is the real one.
+studybot-demo/
+
+# ---------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# ---------------------------------------------------------------------
+# Logs
+# ---------------------------------------------------------------------
+*.log
+Backend/studybot_server.log
+Backend/studybot_server.err.log
+
+# ---------------------------------------------------------------------
+# macOS / editors
+# ---------------------------------------------------------------------
+.DS_Store
+.vscode/
+.idea/
+
+# ---------------------------------------------------------------------
+# Arduino build output
+# ---------------------------------------------------------------------
+build/
+*.elf
+*.bin
+*.hex
