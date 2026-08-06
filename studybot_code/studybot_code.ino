@@ -102,7 +102,8 @@
 #include <ESP_I2S.h>  // mic input (Arduino-ESP32 core 3.x+)
 #include <SPI.h>
 #include <SD.h>
-#include <HTTPClient.h>   // outbound polling of the backend (see SYNC section)
+#include <HTTPClient.h>       // outbound polling of the backend (see SYNC section)
+#include <WiFiClientSecure.h> // TLS, needed because Render serves HTTPS only
 #include <Preferences.h>  // NVS -- survives reboot AND reflash, unlike RAM
 
 // Private / per-setup values: WiFi credentials, the two API keys, and the
@@ -2579,6 +2580,92 @@ void scheduleNextBlink() {
 // exactly where the network is least likely to cooperate.
 //
 // THREADING, AND THE ONE RULE THAT MATTERS. The HTTP request runs in its own
+// ===========================================================================
+// TLS — talking to a backend that is on the public internet
+// ===========================================================================
+//
+// Render serves HTTPS only and redirects plain HTTP, so once SYNC_BASE_URL
+// points at the deployed backend every request here has to be encrypted.
+//
+// WHY VERIFICATION MATTERS HERE SPECIFICALLY. This device sends DEVICE_SECRET
+// in an Authorization header on every single poll. Without certificate
+// checking, anything that can answer for the hostname -- a hostile access
+// point, a poisoned DNS reply on a network that isn't ours -- receives that
+// token in cleartext-to-them, and from then on can read our state and upload
+// files to our server from anywhere. Encryption without verification protects
+// against passive listening but not against being talked to by the wrong
+// server, which is the threat that actually applies to a device that roams.
+//
+// WHY THE CA BUNDLE RATHER THAN A PINNED CERTIFICATE. Pinning one root CA is
+// smaller and is what most ESP32 examples show. It also breaks silently: TLS
+// certificates are reissued every few months, and if the issuer ever changes
+// root, this robot stops syncing with no error a user could interpret. The
+// bundle is Mozilla's trust store compiled into the firmware -- the same set
+// a browser trusts -- so it keeps working across reissues and CA changes. It
+// costs about 64KB of flash, and this board has 16MB.
+//
+// LOCAL DEVELOPMENT STILL WORKS. If SYNC_BASE_URL starts with http:// the
+// plain client is used and no TLS is set up at all, so pointing secrets.h
+// back at a laptop on the LAN behaves exactly as it did before -- no
+// certificate for a private IP to fail against, and no handshake cost.
+
+// The bundle is linked in by the ESP32 core; these declarations expose it.
+// Both ends are needed: setCACertBundle takes a pointer AND a length, because
+// the bundle arrives as a linker symbol rather than a real array, so sizeof()
+// on it would return the size of a pointer instead of the data.
+extern const uint8_t rootca_crt_bundle_start[] asm("_binary_x509_crt_bundle_start");
+extern const uint8_t rootca_crt_bundle_end[] asm("_binary_x509_crt_bundle_end");
+
+// Escape hatch. If setCACertBundle does not compile on your ESP32 core
+// version, set this to 0 to fall back to an unverified TLS connection. That
+// still encrypts, and it will work -- but it drops the protection described
+// above, so treat it as a way to get moving, not as the finished state.
+#define TLS_VERIFY_CERTIFICATE 1
+
+// Tests the macro from secrets.h rather than the SYNC_BASE_URL variable,
+// which is declared further down this file. A preprocessor macro has no
+// ordering to get wrong, so this cannot break again if either block moves.
+static inline bool syncUsesTls() {
+  return strncmp(SECRET_SYNC_BASE_URL, "https://", 8) == 0;
+}
+
+// 4 seconds was right for a LAN request to a laptop two metres away. It is far
+// too tight for the deployed backend, for three reasons that stack:
+//
+//   1. TLS. The handshake is several extra round trips, and verifying a
+//      certificate chain is real public-key arithmetic on a microcontroller.
+//   2. Distance. The server is in Singapore, ~55ms away, so each of those
+//      round trips costs something a LAN request never paid.
+//   3. Cold start. A free Render instance spins down after 15 minutes idle
+//      and takes up to a minute to wake, and the request that wakes it is the
+//      one left waiting for that whole minute.
+//
+// So the timeout follows the scheme. This does NOT make a cold start
+// invisible -- nothing on the device could -- but the request still reaches
+// Render and still triggers the wake. A handful of failed polls followed by
+// normal operation is the expected first minute after an idle period, not a
+// fault worth chasing. syncTask blocks on core 0 and never draws, so waiting
+// longer here costs nothing on screen.
+const unsigned long SYNC_HTTP_TIMEOUT_MS_LAN = 4000;
+const unsigned long SYNC_HTTP_TIMEOUT_MS_TLS = 15000;
+#define SYNC_HTTP_TIMEOUT_MS (syncUsesTls() ? SYNC_HTTP_TIMEOUT_MS_TLS : SYNC_HTTP_TIMEOUT_MS_LAN)
+
+// Applies our trust settings to a secure client. Kept in one function so the
+// poll path and the upload path cannot end up with different security
+// postures -- the same reason applyEyeMode and friends exist.
+static void configureTlsClient(WiFiClientSecure &client) {
+#if TLS_VERIFY_CERTIFICATE
+  client.setCACertBundle(
+      rootca_crt_bundle_start,
+      (size_t)(rootca_crt_bundle_end - rootca_crt_bundle_start));
+#else
+  client.setInsecure();
+#endif
+  // A handshake against an unreachable host should give up on the same
+  // schedule as the request it belongs to, rather than blocking a core.
+  client.setTimeout(SYNC_HTTP_TIMEOUT_MS / 1000);
+}
+
 // FreeRTOS task pinned to core 0, because HTTPClient blocks until the server
 // answers and doing that inside loop() would freeze touch input and stutter
 // the countdown for as long as the request took. But that task NEVER touches
@@ -2623,7 +2710,8 @@ const unsigned long SYNC_INTERVAL_MS = 5000;
 // countdown without giving up the cheap common case.
 const int SYNC_FULL_REFRESH_EVERY = 12;   // ~once a minute at 5s intervals
 
-const unsigned long SYNC_HTTP_TIMEOUT_MS = 4000;
+// SYNC_HTTP_TIMEOUT_MS is defined in the TLS section above, because it has to
+// exist before configureTlsClient() uses it.
 
 // ---- Non-volatile storage ----------------------------------------------
 // `prefs` is declared near the recording globals further up the file -- see
@@ -2934,11 +3022,24 @@ bool uploadRecording(const String &name) {
   bool sleepWasOn = WiFi.getSleep();
   WiFi.setSleep(false);
 
+  // The secure client is declared unconditionally but only used when the URL
+  // is https. Stack-allocated alongside the HTTPClient so both are torn down
+  // together on every exit path below -- a TLS context leaked once per failed
+  // upload would exhaust the heap over a school day of retries.
+  WiFiClientSecure secureClient;
   HTTPClient http;
   http.setTimeout(UPLOAD_HTTP_TIMEOUT_MS);
   http.setConnectTimeout(SYNC_HTTP_TIMEOUT_MS);
   String url = String(SYNC_BASE_URL) + "/api/device/upload";
-  if (!http.begin(url)) {
+
+  bool opened;
+  if (syncUsesTls()) {
+    configureTlsClient(secureClient);
+    opened = http.begin(secureClient, url);
+  } else {
+    opened = http.begin(url);
+  }
+  if (!opened) {
     // Early-exit path: must restore power save here too, or a failure to even
     // open the connection leaves the radio permanently awake.
     WiFi.setSleep(sleepWasOn);
@@ -3044,11 +3145,44 @@ void syncTask(void *param) {
     }
     pollCount++;
 
-    HTTPClient http;
+    // STATIC, NOT PER-ITERATION. This is the single most important line in
+    // the sync path once the backend is remote.
+    //
+    // Declared inside the loop, every poll built a new TLS session from
+    // nothing: TCP connect, then a full handshake including verifying the
+    // server's certificate chain against the bundle -- real public-key
+    // arithmetic, seconds of it on a microcontroller, every five seconds
+    // forever. That is what produced the intermittent -1 and -11 errors: the
+    // handshake sometimes simply took longer than the request was allowed to.
+    //
+    // It is also indefensible on battery. The radio is the dominant power
+    // draw on this board, and this design kept it awake and the CPU busy
+    // doing cryptography 17,000 times a day to fetch a few hundred bytes.
+    //
+    // Static + setReuse(true) means one handshake, then ordinary requests
+    // over the connection already open. The failure mode is benign: if the
+    // server closes the connection, HTTPClient reconnects on the next call.
+    static WiFiClientSecure secureClient;
+    static HTTPClient http;
+    static bool tlsConfigured = false;
+
+    http.setReuse(true);        // keep-alive: don't tear the connection down
     http.setTimeout(SYNC_HTTP_TIMEOUT_MS);
     http.setConnectTimeout(SYNC_HTTP_TIMEOUT_MS);
 
-    if (!http.begin(url)) {
+    bool opened;
+    if (syncUsesTls()) {
+      // Trust settings only need applying once; re-applying would discard the
+      // session we are trying to keep.
+      if (!tlsConfigured) {
+        configureTlsClient(secureClient);
+        tlsConfigured = true;
+      }
+      opened = http.begin(secureClient, url);
+    } else {
+      opened = http.begin(url);
+    }
+    if (!opened) {
       syncFailureCount++;
       vTaskDelay(pdMS_TO_TICKS(SYNC_INTERVAL_MS));
       continue;
@@ -3111,7 +3245,22 @@ void syncTask(void *param) {
       // blanking the screen because a server is briefly down would be worse
       // than simply continuing with what we already know.
       syncFailureCount++;
-      Serial.printf("sync: HTTP %d from %s\n", code, url.c_str());
+      // Negative values are HTTPClient's own errors, not server responses,
+      // and the raw number is meaningless without the library header open.
+      // Naming them matters here because the three likely causes -- a slow
+      // TLS handshake, a sleeping free instance, and a wrong secret -- need
+      // completely different fixes, and "HTTP -11" points at none of them.
+      const char *why = "";
+      switch (code) {
+        case -1:  why = " (connection failed -- server asleep, or TLS refused)"; break;
+        case -11: why = " (read timeout -- handshake or cold start took too long)"; break;
+        case -5:  why = " (connection lost mid-request)"; break;
+        case 401: why = " (DEVICE_SECRET here does not match the server's)"; break;
+        case 502:
+        case 503: why = " (backend waking up -- normal after idle)"; break;
+      }
+      Serial.printf("sync: HTTP %d%s  [heap %u, rssi %d]\n",
+                    code, why, (unsigned)ESP.getFreeHeap(), (int)WiFi.RSSI());
     }
 
     http.end();

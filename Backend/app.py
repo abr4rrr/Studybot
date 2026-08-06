@@ -391,7 +391,40 @@ def api_sync_jobs():
 
 @app.route("/api/robot/status", methods=["GET"])
 def api_robot_status():
-    return jsonify(robot.get_status())
+    """Is the robot there?
+
+    Answered from how recently the device polled us, NOT by calling out to it.
+    The outbound version (robot.get_status()) only ever worked when this app
+    ran on a laptop on the same LAN as the device. Hosted, the robot sits
+    behind a home router with a private address that nothing on the internet
+    can reach, so that check reported "offline" permanently -- while sync was
+    working fine. An indicator that is always wrong is worse than none.
+
+    robot.get_status() is kept for the local-development case, where it can
+    still report the richer detail (RSSI, IP, heap) that the device only
+    exposes on its own web server. When it answers, its fields are merged in;
+    when it doesn't, presence still comes from the poll timestamp.
+    """
+    seen = db.device_seen()
+    payload = {
+        "ok": seen["online"],
+        "source": "device-poll",
+        "last_seen": seen["last_seen"],
+        "seconds_ago": (round(seen["seconds_ago"], 1)
+                        if seen["seconds_ago"] is not None else None),
+    }
+
+    # Only worth attempting on the LAN. On a hosted instance this is a
+    # guaranteed timeout on every dashboard load, which would make the page
+    # feel broken for information we already have.
+    if config.ROBOT_DIRECT_STATUS:
+        direct = robot.get_status()
+        if direct.get("ok"):
+            direct.update(payload)   # presence stays authoritative
+            direct["source"] = "device-poll+direct"
+            return jsonify(direct)
+
+    return jsonify(payload)
 
 
 @app.route("/api/robot/timer", methods=["POST"])
@@ -471,6 +504,12 @@ def api_device_state():
         # secret is merely wrong or not configured at all is free
         # reconnaissance.
         return jsonify({"error": "unauthorised"}), 401
+
+    # The poll itself is the presence signal -- see db.touch_device_seen().
+    # Recorded before the 304 short-circuit below, because a 304 is the most
+    # common outcome by far; only counting polls that changed something would
+    # mean the robot appeared offline precisely when it was working normally.
+    db.touch_device_seen()
 
     state = robot.desired_state()
 

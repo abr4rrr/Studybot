@@ -76,6 +76,11 @@ services:
                                # one queue, and a laptop that claims a job
                                # whose .wav is on Render's disk marks it
                                # `error`. Exactly one instance should be 1.
+      - key: ROBOT_DIRECT_STATUS
+        value: "0"             # never dial the robot from here. It lives
+                               # behind a home router on a private address,
+                               # so every attempt is a guaranteed timeout.
+                               # Presence comes from the poll timestamp.
       - key: TRANSCRIBER
         value: groq            # a free instance cannot run Whisper locally
       - key: FLASK_DEBUG

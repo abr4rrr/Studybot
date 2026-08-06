@@ -143,6 +143,20 @@ KEEP_AUDIO = os.environ.get("KEEP_AUDIO") == "1"
 WORKER_ENABLED = os.environ.get("WORKER_ENABLED") == "1"
 
 # ---------------------------------------------------------------------
+# Direct-to-robot requests
+# ---------------------------------------------------------------------
+# Whether this instance should try to contact the device directly on the LAN
+# (robot.py's push endpoints and /status).
+#
+# This only makes sense when the backend and the robot are on the same
+# network. Hosted, the device is behind a home router with a private address,
+# so every such call is a guaranteed timeout -- slow page loads in exchange
+# for information the poll timestamp already gives us.
+#
+# Default ON so local development is unchanged; render.yaml turns it off.
+ROBOT_DIRECT_STATUS = os.environ.get("ROBOT_DIRECT_STATUS", "1") == "1"
+
+# ---------------------------------------------------------------------
 # Transcription backend
 # ---------------------------------------------------------------------
 

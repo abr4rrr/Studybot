@@ -199,6 +199,9 @@ _MIGRATIONS = (
     ("transcription_jobs", "transcript", "TEXT"),
     ("transcription_jobs", "audio_deleted", "INTEGER NOT NULL DEFAULT 0"),
     ("transcription_jobs", "claim_token", "TEXT"),
+    # When the device last polled /api/device/state. See device_seen() below
+    # for why this replaced dialling the robot to ask if it was there.
+    ("device_state", "device_last_seen", "REAL"),
 )
 
 
@@ -918,6 +921,59 @@ def get_device_state(db_path: Path = DB_PATH) -> dict:
     row = dict(_device_row(conn))
     conn.close()
     return row
+
+
+def touch_device_seen(db_path: Path = DB_PATH) -> None:
+    """Records that the device just polled.
+
+    WHY THIS EXISTS. "Is the robot online?" used to be answered by the server
+    making an outbound request to the device on the LAN. That worked while the
+    backend ran on a laptop in the same house. Hosted, it cannot work at all
+    and never will: the robot has a private address behind a home router,
+    which is unreachable from anywhere else on the internet by design. The
+    indicator would read "offline" permanently while sync was working
+    perfectly -- worse than no indicator, because it actively misleads.
+
+    Presence is now inferred from the thing we already observe: the device
+    polls every few seconds, so a recent poll IS the evidence it's there. No
+    extra request, no extra endpoint, and it works from any network.
+
+    Deliberately NOT wrapped in _bump(): this writes a timestamp only and must
+    never touch `rev`. Bumping rev here would tell the device its state had
+    changed every time it asked whether its state had changed, so it would
+    redraw a 466x466 screen on every poll, forever.
+    """
+    conn = get_connection(db_path)
+    try:
+        _device_row(conn)   # make sure row 1 exists before updating it
+        conn.execute(
+            "UPDATE device_state SET device_last_seen = ? WHERE id = 1",
+            (datetime.now(timezone.utc).timestamp(),),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# How recently the device must have polled to count as present. Three missed
+# polls at the 5s interval, which tolerates one slow request or a brief WiFi
+# blip without flickering, while still going dark quickly when it's genuinely
+# switched off or out of range.
+DEVICE_ONLINE_WINDOW_SECONDS = 20.0
+
+
+def device_seen(db_path: Path = DB_PATH) -> dict:
+    """{"online": bool, "last_seen": epoch|None, "seconds_ago": float|None}."""
+    row = _device_row(get_connection(db_path))
+    last = row["device_last_seen"] if "device_last_seen" in row.keys() else None
+    if last is None:
+        return {"online": False, "last_seen": None, "seconds_ago": None}
+    ago = datetime.now(timezone.utc).timestamp() - float(last)
+    return {
+        "online": ago <= DEVICE_ONLINE_WINDOW_SECONDS,
+        "last_seen": float(last),
+        "seconds_ago": ago,
+    }
 
 
 def _bump(conn, **fields) -> int:
