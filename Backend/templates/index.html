@@ -676,9 +676,13 @@ async function loadRobotStatus() {
       el.innerHTML = `<span class="dot"></span><span>Robot offline</span>`;
       return;
     }
-    el.innerHTML = `<span class="dot online"></span>
-      <span class="mode-pill mode-${esc(s.mode)}">${esc(s.mode)}</span>
-      <span>${esc(s.hostname || s.ip)} &middot; ${s.wifi_rssi ?? "?"} dBm</span>`;
+    // s.mode is only present when the backend reached the device directly,
+    // which happens on the LAN in development and never once hosted. Render
+    // the pill when we have it and drop it silently when we don't, rather
+    // than printing "undefined" at the user.
+    const pill = s.mode
+      ? `<span class="mode-pill mode-${esc(s.mode)}">${esc(s.mode)}</span>` : ``;
+    el.innerHTML = `<span class="dot online"></span>${pill}<span>Robot online</span>`;
   } catch (e) {
     el.innerHTML = `<span class="dot"></span><span>Robot offline</span>`;
   }

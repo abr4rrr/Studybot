@@ -189,13 +189,31 @@ syncEyeScreensToWorkload(eyeScreen, 8000, (w) => {
   }
 });
 
+// Shown only when offline, because "offline" alone can't tell apart a robot
+// that dropped off thirty seconds ago from one that hasn't been switched on
+// since Tuesday -- and those need different reactions from you.
+function lastSeenSuffix(s) {
+  if (s.seconds_ago == null) return '';
+  const m = Math.floor(s.seconds_ago / 60);
+  if (m < 1)  return ' &middot; seen just now';
+  if (m < 60) return ` &middot; seen ${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return ` &middot; seen ${h}h ago`;
+  return ` &middot; seen ${Math.floor(h / 24)}d ago`;
+}
+
 async function loadRobotStatus() {
   const el = document.getElementById('robot-status');
   try {
     const s = await (await fetch('/api/robot/status')).json();
+    // Presence now comes from how recently the device polled, so hostname, IP
+    // and RSSI are no longer part of the answer -- the hosted backend never
+    // talks to the device directly and so never learns them. They used to
+    // render as an empty name and "? dBm", which looked like a fault rather
+    // than information we simply don't have.
     el.innerHTML = s.ok
-      ? `<span class="dot online"></span><span>${esc(s.hostname || s.ip)} &middot; ${s.wifi_rssi ?? '?'} dBm</span>`
-      : `<span class="dot"></span><span>Robot offline</span>`;
+      ? `<span class="dot online"></span><span>Robot online</span>`
+      : `<span class="dot"></span><span>Robot offline${lastSeenSuffix(s)}</span>`;
   } catch (e) {
     el.innerHTML = `<span class="dot"></span><span>Robot offline</span>`;
   }
