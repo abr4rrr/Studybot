@@ -32,6 +32,34 @@
 
   #sync-status { font-size: 13.5px; color: var(--ink-2); margin-top: 14px; white-space: pre-wrap; min-height: 20px; }
   .warn { background: #fdf3e0; border-left: 3px solid var(--butter); border-radius: 12px; padding: 14px 16px; font-size: 13px; color: var(--ink-2); }
+
+  /* Lecture notes */
+  .note-card { margin-top: 16px; }
+  .note-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .note-when { font-size: 12px; color: var(--ink-2); }
+  .note-summary { font-size: 14.5px; line-height: 1.62; margin: 10px 0 4px; }
+
+  .kp-list { list-style: none; padding: 0; margin: 14px 0 0; }
+  .kp { padding: 11px 0; border-top: 1px solid var(--line-soft); font-size: 14px; line-height: 1.55; }
+  .kp-detail { color: var(--ink-2); font-size: 13px; margin-top: 3px; }
+  .kp-quote {
+    margin-top: 8px; padding: 9px 12px; border-left: 2px solid var(--line-soft);
+    background: var(--paper-sunk); border-radius: 0 10px 10px 0;
+    font-size: 12.5px; color: var(--ink-2); font-style: italic;
+  }
+  .kp-toggle { background: none; border: 0; padding: 0; margin-top: 6px; cursor: pointer;
+               font-size: 12px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+
+  /* Only medium and low get a badge. A badge on every point is wallpaper the
+     eye stops reading, and "high" is the state that needs no action. Marking
+     the exceptions is what makes them noticeable. */
+  .conf { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+          padding: 2px 7px; border-radius: 999px; margin-left: 7px; vertical-align: 1.5px; white-space: nowrap; }
+  .conf-medium { background: #fdf3e0; color: #8a6a2a; }
+  .conf-low { background: #fbe9e4; color: #a24b30; }
+
+  .kp-edit { width: 100%; margin: 0 0 6px; }
+  .note-edited { font-size: 11.5px; color: var(--sage); font-weight: 700; }
 </style>
 {% endblock %}
 
@@ -49,6 +77,7 @@
       <div class="step" id="step-2"><div class="step-n">2</div><div class="step-name">Transcribe</div><div class="step-sub">Whisper, on this laptop</div></div>
       <div class="step" id="step-3"><div class="step-n">3</div><div class="step-name">Extract</div><div class="step-sub">Find real assignments</div></div>
       <div class="step" id="step-4"><div class="step-n">4</div><div class="step-name">Store</div><div class="step-sub">Into your planner</div></div>
+      <div class="step" id="step-5"><div class="step-n">5</div><div class="step-name">Note</div><div class="step-sub">Key points from the lesson</div></div>
     </div>
 
     <div class="sync-grid">
@@ -84,12 +113,28 @@
     </div>
   </div>
 </section>
+
+<section class="section">
+  <div class="wrap">
+    <div class="reveal" style="margin-bottom:4px;">
+      <div class="eyebrow">Notes</div>
+      <h2 style="font-size:clamp(1.5rem,3.4vw,2.2rem); margin:6px 0 8px;">What the lesson was about.</h2>
+      <p class="lede" style="max-width:60ch;">The same transcript, read a second time for the things worth remembering rather than the things that are due. Every point keeps the sentence it came from, so you can check it. These are a starting draft: edit them, and they become yours.</p>
+    </div>
+
+    <div class="warn reveal" style="margin: 14px 0 4px; border-left-color: var(--terracotta);">
+      <strong>Do not revise from these unchecked.</strong> Finding a deadline is copying something out of the transcript. Writing notes means putting it in different words, and a word Whisper misheard can come back rewritten into a confident sentence that reads exactly like a correct one. That is why every point shows its quote and why anything uncertain is flagged. Read the flagged ones first.
+    </div>
+
+    <div id="notes-list" class="reveal"><div class="empty">Loading notes&hellip;</div></div>
+  </div>
+</section>
 {% endblock %}
 
 {% block scripts %}
 <script>
 function setStep(n, cls) {
-  for (let i = 1; i <= 4; i++) {
+  for (let i = 1; i <= 5; i++) {
     const el = $('step-' + i);
     el.classList.remove('active', 'done');
     if (i < n) el.classList.add('done');
@@ -199,7 +244,7 @@ $('sync-btn').addEventListener('click', async () => {
   // so this shows real progress rather than the timed guesses it used to make.
   // The job also survives this tab being closed -- transcription runs on the
   // server either way, and reopening the page can pick the result back up.
-  const STEP_FOR_STAGE = { fetching: 1, transcribing: 2, extracting: 3, storing: 4 };
+  const STEP_FOR_STAGE = { fetching: 1, transcribing: 2, extracting: 3, storing: 4, summarising: 5 };
 
   try {
     const start = await postJSON('/api/sync', { filename, lecture_date });
@@ -225,19 +270,201 @@ $('sync-btn').addEventListener('click', async () => {
       }, 2000);
     });
 
-    setStep(5);
+    setStep(6);
     status.textContent =
       `Done. Transcript was ${(data.transcript_chars || 0).toLocaleString()} characters.\n` +
       `Found ${data.found} assignment(s): ${data.inserted} new, ${data.updated} updated.\n` +
       (data.found ? 'Check them in the Planner and verify each source quote.' : 'Nothing assignment-shaped was said in this recording.');
+    loadNotes();
   } catch (e) {
     setStep(0);
     status.textContent = 'Error: ' + e.message;
+    // Notes are written after the assignments are stored, so a job that
+    // failed late may still have produced them. Reloading here costs one
+    // request and occasionally saves the whole lecture from looking lost.
+    loadNotes();
   }
   btn.disabled = false;
 });
 
+// ---------------------------------------------------------------------
+// Lecture notes
+// ---------------------------------------------------------------------
+
+// Kept client-side so editing does not need a second fetch per note, and so
+// an edit in progress survives another card being opened or closed.
+let NOTES = [];
+
+function confBadge(c) {
+  // Deliberately silent on 'high'. See the .conf rule in the stylesheet.
+  if (c === 'medium' || c === 'low') {
+    return `<span class="conf conf-${c}">${c === 'low' ? 'check this' : 'loose wording'}</span>`;
+  }
+  return '';
+}
+
+function noteBody(n) {
+  if (n.error) {
+    return `<p class="tiny muted" style="margin-top:8px;">Notes could not be generated for this lecture. The assignments were still extracted normally.<br><span style="opacity:.7">${esc(n.error)}</span></p>`;
+  }
+  if (n.insufficient_content) {
+    return `<p class="tiny muted" style="margin-top:8px;">No teaching content was found in this recording, so there is nothing to note. That is a real answer, not a failure: it usually means the microphone caught a class settling down rather than a lesson.</p>`;
+  }
+  if (!n.key_points.length && !n.summary) {
+    return `<p class="tiny muted" style="margin-top:8px;">Empty.</p>`;
+  }
+
+  const points = n.key_points.map((k, i) => `
+    <li class="kp">
+      <div>${esc(k.point)}${confBadge(k.confidence)}</div>
+      ${k.detail ? `<div class="kp-detail">${esc(k.detail)}</div>` : ''}
+      ${k.source_quote ? `
+        <button class="kp-toggle" data-job="${n.job_id}" data-i="${i}">Show what was said</button>
+        <div class="kp-quote" hidden>&ldquo;${esc(k.source_quote)}&rdquo;</div>` : ''}
+    </li>`).join('');
+
+  return `
+    ${n.summary ? `<p class="note-summary">${esc(n.summary)}</p>` : ''}
+    <ul class="kp-list">${points}</ul>`;
+}
+
+function noteEditor(n) {
+  const rows = n.key_points.map((k, i) => `
+    <li class="kp">
+      <input class="kp-edit" data-i="${i}" value="${esc(k.point)}">
+      ${k.source_quote ? `<div class="kp-quote">&ldquo;${esc(k.source_quote)}&rdquo;</div>` : ''}
+      <button class="btn btn-ghost btn-sm kp-drop" data-i="${i}" style="margin-top:6px;">Remove</button>
+    </li>`).join('');
+
+  return `
+    <label class="tiny muted" for="sum-${n.job_id}">Summary</label>
+    <textarea id="sum-${n.job_id}" class="note-summary-edit" rows="3">${esc(n.summary || '')}</textarea>
+    <ul class="kp-list">${rows}</ul>
+    <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+      <button class="btn btn-blue btn-sm note-save" data-job="${n.job_id}">Save</button>
+      <button class="btn btn-ghost btn-sm note-cancel" data-job="${n.job_id}">Cancel</button>
+      <button class="btn btn-ghost btn-sm kp-add" data-job="${n.job_id}">Add a point</button>
+    </div>
+    <p class="tiny muted" style="margin-top:10px;">The quote under each point is what the transcript actually said. It stays put while you reword the point above it, so the check still works after you have edited.</p>`;
+}
+
+function renderNotes() {
+  const el = $('notes-list');
+  if (!NOTES.length) {
+    el.innerHTML = `<div class="empty">No notes yet. Sync a recording above and the key points appear here.</div>`;
+    return;
+  }
+
+  el.innerHTML = NOTES.map(n => `
+    <div class="card note-card" data-job="${n.job_id}">
+      <div class="note-head">
+        <h3 style="margin:0;">${esc(n.lecture_date || 'Undated lecture')}
+          ${n.edited ? '<span class="note-edited">edited by you</span>' : ''}</h3>
+        <span class="note-when">
+          <span class="file-name">${esc(n.filename || '')}</span>
+          ${!n.error && !n.insufficient_content ? `<button class="btn btn-ghost btn-sm note-edit" data-job="${n.job_id}" style="margin-left:10px;">Edit</button>` : ''}
+        </span>
+      </div>
+      <div class="note-body">${n.editing ? noteEditor(n) : noteBody(n)}</div>
+    </div>`).join('');
+
+  // Quote toggles. Hidden by default so a page of notes stays scannable; the
+  // quote is for checking a point you doubt, not for reading alongside every
+  // one of them.
+  $$('.kp-toggle', el).forEach(b => b.addEventListener('click', () => {
+    const q = b.nextElementSibling;
+    q.hidden = !q.hidden;
+    b.textContent = q.hidden ? 'Show what was said' : 'Hide';
+  }));
+
+  $$('.note-edit', el).forEach(b => b.addEventListener('click', () => {
+    const n = NOTES.find(x => x.job_id == b.dataset.job);
+    // Snapshot before editing so Cancel can restore it without a refetch.
+    n._before = JSON.parse(JSON.stringify({ summary: n.summary, key_points: n.key_points }));
+    n.editing = true;
+    renderNotes();
+  }));
+
+  $$('.note-cancel', el).forEach(b => b.addEventListener('click', () => {
+    const n = NOTES.find(x => x.job_id == b.dataset.job);
+    Object.assign(n, n._before);
+    n.editing = false;
+    renderNotes();
+  }));
+
+  // Add and Remove commit to the in-memory copy and re-render rather than
+  // going straight to the server, so nothing is written until Save. Reading
+  // the inputs back first means a half-typed point is not lost by adding a
+  // row underneath it.
+  $$('.kp-add', el).forEach(b => b.addEventListener('click', () => {
+    const n = NOTES.find(x => x.job_id == b.dataset.job);
+    readEditor(n);
+    n.key_points.push({ point: '', detail: null, source_quote: '', confidence: 'high' });
+    renderNotes();
+  }));
+
+  $$('.kp-drop', el).forEach(b => b.addEventListener('click', () => {
+    const card = b.closest('.note-card');
+    const n = NOTES.find(x => x.job_id == card.dataset.job);
+    readEditor(n);
+    n.key_points.splice(Number(b.dataset.i), 1);
+    renderNotes();
+  }));
+
+  $$('.note-save', el).forEach(b => b.addEventListener('click', async () => {
+    const n = NOTES.find(x => x.job_id == b.dataset.job);
+    readEditor(n);
+    b.disabled = true;
+    try {
+      // jsonFetch (app.js) already unwraps the {error: ...} body, so a 400
+      // from the shape check surfaces its actual reason instead of "400".
+      const saved = await jsonFetch(`/api/lectures/${n.job_id}/notes`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ summary: n.summary, key_points: n.key_points })
+      });
+      Object.assign(n, saved);
+      n.editing = false;
+      renderNotes();
+    } catch (e) {
+      alert('Could not save: ' + e.message);
+      b.disabled = false;
+    }
+  }));
+}
+
+// Pulls whatever is currently typed into the in-memory note. Called before
+// any re-render, because re-rendering throws the DOM inputs away.
+function readEditor(n) {
+  const card = document.querySelector(`.note-card[data-job="${n.job_id}"]`);
+  if (!card) return;
+  const sum = card.querySelector('.note-summary-edit');
+  if (sum) n.summary = sum.value;
+  $$('.kp-edit', card).forEach(inp => {
+    const kp = n.key_points[Number(inp.dataset.i)];
+    if (kp) kp.point = inp.value;
+  });
+  // An empty point is a removal the user did by clearing the box. Dropping it
+  // here rather than storing a blank row means the list never renders gaps.
+  n.key_points = n.key_points.filter(k => (k.point || '').trim() !== '');
+}
+
+async function loadNotes() {
+  const el = $('notes-list');
+  try {
+    const fresh = await (await fetch('/api/lectures/notes')).json();
+    // Preserve any card the user is mid-edit on. A background reload that
+    // silently discarded typing would be a bad way to lose a correction.
+    const editing = NOTES.filter(n => n.editing);
+    NOTES = fresh.map(n => editing.find(e => e.job_id === n.job_id) || n);
+    renderNotes();
+  } catch (e) {
+    el.innerHTML = `<div class="empty">Could not load notes.</div>`;
+  }
+}
+
 $('s-date').value = new Date().toISOString().slice(0, 10);
 loadFiles();
+loadNotes();
 </script>
 {% endblock %}

@@ -88,6 +88,51 @@ def _maybe_delete_audio(local_path: str) -> bool:
     return False
 
 
+def _generate_notes(job_id: int, filename: str, lecture_date: str,
+                    transcript_text: str) -> None:
+    """Writes revision notes for a lecture whose tasks are already stored.
+
+    NEVER RAISES, AND IS CALLED LAST ON PURPOSE. Assignments are what a
+    lecture sync is for; notes are a bonus built from a transcript that is
+    already safely in the database. If this ran inside the main try block, a
+    Groq rate limit here would mark the whole job 'error' after the tasks had
+    already been inserted, so the user would see a failed sync, press the
+    button again, and pay for a second transcription of a lecture that
+    actually worked. Failing quietly into the notes row instead means the
+    damage is confined to the thing that broke.
+
+    Ordering note: this runs after the robot sync rather than before it, so a
+    slow summarisation call cannot delay the eyes updating to the new task
+    count. The eyes are the visible part of the product; notes can be a few
+    seconds late and nobody notices."""
+    from summarise_lecture import MODEL, summarise_transcript
+
+    try:
+        db.set_job_stage(job_id, "summarising")
+        notes = summarise_transcript(transcript_text, lecture_date)
+        db.save_lecture_notes(
+            job_id, filename=filename, lecture_date=lecture_date,
+            summary=notes.get("summary") or "",
+            key_points=notes.get("key_points") or [],
+            insufficient_content=bool(notes.get("insufficient_content")),
+            model=MODEL,
+        )
+        n = len(notes.get("key_points") or [])
+        print(f"jobs: notes for #{job_id}: {n} key point(s)"
+              + (" (no teaching content found)" if notes.get("insufficient_content") else ""))
+    except Exception as e:  # noqa: BLE001 -- see docstring
+        message = f"{type(e).__name__}: {e}"
+        print(f"jobs: notes for #{job_id} failed: {message}")
+        # Recorded rather than swallowed. A row saying why is something the
+        # page can show and the user can act on; no row at all looks identical
+        # to a lecture synced before this feature existed.
+        try:
+            db.save_lecture_notes(job_id, filename=filename,
+                                  lecture_date=lecture_date, error=message)
+        except Exception as inner:  # noqa: BLE001
+            print(f"jobs: could not even record the notes failure: {inner}")
+
+
 def _run_job(job: dict) -> None:
     """Executes one claimed job. Never raises -- a job that fails must be
     recorded as failed, because an exception escaping here would kill the
@@ -153,6 +198,8 @@ def _run_job(job: dict) -> None:
         # bump the revision for the polling path.
         robot.sync_eyes_to_pending_count(db.pending_count())
         db.bump_device_rev()
+
+        _generate_notes(job_id, filename, lecture_date, transcript_text)
 
         # Only now is deleting the audio safe: the transcript is committed,
         # the assignments are stored, and nothing downstream reads the WAV

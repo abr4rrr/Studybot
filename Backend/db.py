@@ -27,6 +27,7 @@ already exist.
 """
 
 import atexit
+import json
 import sqlite3
 import threading
 import uuid
@@ -165,7 +166,7 @@ CREATE TABLE IF NOT EXISTS transcription_jobs (
     filename TEXT NOT NULL,
     lecture_date TEXT NOT NULL,
     status TEXT NOT NULL,          -- queued | running | done | error
-    stage TEXT,                    -- fetching | transcribing | extracting | storing
+    stage TEXT,                    -- fetching | transcribing | extracting | storing | summarising
     error TEXT,
     transcript_chars INTEGER,
     found INTEGER,
@@ -184,6 +185,44 @@ CREATE TABLE IF NOT EXISTS transcription_jobs (
     transcript TEXT,
     audio_deleted INTEGER NOT NULL DEFAULT 0,
     claim_token TEXT
+);
+
+-- Revision notes generated from a transcript: a short summary and a handful
+-- of key points, each carrying the verbatim sentence it came from.
+--
+-- WHY A SEPARATE TABLE RATHER THAN MORE COLUMNS ON transcription_jobs.
+-- That table is a log of work attempted: it records what ran, how long it
+-- took and why it failed, and requeue_stale_jobs() will happily re-run a row
+-- in it. Notes are content the student owns and edits. Putting editable
+-- content in a table that gets re-run is how edits get silently overwritten.
+-- Keeping them apart makes the rule enforceable in one place (see
+-- save_lecture_notes: a regenerated set never replaces an edited one).
+--
+-- job_id is the primary key rather than an autoincrement id because a lecture
+-- has exactly one set of generated notes, and making that a constraint the
+-- database enforces is cheaper than remembering to check for duplicates.
+--
+-- key_points is JSON, not a child table. It is only ever read and written
+-- whole, never queried across lectures or joined against, so a child table
+-- would buy nothing and cost a join plus ordering columns. If key points ever
+-- need to be searched or linked to the Science Knowledge Base, that is the
+-- point to normalise this, and not before.
+CREATE TABLE IF NOT EXISTS lecture_notes (
+    job_id       INTEGER PRIMARY KEY,
+    filename     TEXT,
+    lecture_date TEXT,
+    summary      TEXT,
+    key_points   TEXT NOT NULL DEFAULT '[]',  -- JSON array, see NOTES_SCHEMA
+    insufficient_content INTEGER NOT NULL DEFAULT 0,
+    model        TEXT,           -- which model wrote these, for comparing prompts
+    error        TEXT,           -- set when generation failed; the job itself still succeeded
+    -- Whether the student has changed anything. Two jobs: it protects the row
+    -- from being overwritten by a regeneration, and it is the honest measure
+    -- of whether these notes were useful. Notes nobody touches are notes
+    -- nobody read.
+    edited       INTEGER NOT NULL DEFAULT 0,
+    generated_at TEXT NOT NULL,
+    edited_at    TEXT
 );
 """
 
@@ -886,6 +925,133 @@ def requeue_stale_jobs(db_path: Path = DB_PATH) -> int:
     n = cur.rowcount
     conn.close()
     return n
+
+
+# ---------------------------------------------------------------------
+# Lecture notes (summary + key points derived from a transcript)
+#
+# See the lecture_notes table comment in SCHEMA for why this is its own table.
+# The rule these functions exist to enforce is that generation never destroys
+# an edit.
+# ---------------------------------------------------------------------
+
+def _notes_row_to_dict(row) -> dict:
+    """Turns a stored row into what the API and UI want, with key_points
+    parsed back from JSON.
+
+    Defensive about the parse for one specific reason: this column is the only
+    place in the schema holding a structured blob, and a row written by an
+    older or newer version of NOTES_SCHEMA still has to be readable. A note
+    that renders with an empty point list is recoverable; one that raises on
+    every page load takes the whole Lecture Sync page down with it."""
+    notes = dict(row)
+    try:
+        notes["key_points"] = json.loads(notes.get("key_points") or "[]")
+    except (TypeError, ValueError):
+        notes["key_points"] = []
+    notes["insufficient_content"] = bool(notes.get("insufficient_content"))
+    notes["edited"] = bool(notes.get("edited"))
+    return notes
+
+
+def save_lecture_notes(job_id: int, filename: str = None, lecture_date: str = None,
+                       summary: str = None, key_points: list = None,
+                       insufficient_content: bool = False, model: str = None,
+                       error: str = None, db_path: Path = DB_PATH) -> bool:
+    """Stores a generated set of notes. Returns False if it declined to write.
+
+    DECLINES WHEN THE ROW HAS BEEN EDITED. A job can be re-run: the worker
+    requeues anything left 'running' by a crashed process, and re-syncing a
+    lecture is a reasonable thing for a user to do when an extraction looked
+    wrong. If regeneration overwrote the row, a student who had spent ten
+    minutes correcting a misheard term would lose that work to a button that
+    says nothing about notes. The generated version is cheap to reproduce; the
+    student's corrections are not, so the student's version wins.
+
+    An `error` writes a row too, rather than leaving no row at all. "Notes
+    could not be generated, here is why" is something the UI can show and the
+    user can act on. A missing row is indistinguishable from a lecture that
+    was synced before this feature existed."""
+    conn = get_connection(db_path)
+    existing = conn.execute(
+        "SELECT edited FROM lecture_notes WHERE job_id = ?", (job_id,)
+    ).fetchone()
+    if existing is not None and existing["edited"]:
+        conn.close()
+        return False
+
+    conn.execute(
+        """INSERT INTO lecture_notes
+               (job_id, filename, lecture_date, summary, key_points,
+                insufficient_content, model, error, generated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(job_id) DO UPDATE SET
+               filename = excluded.filename,
+               lecture_date = excluded.lecture_date,
+               summary = excluded.summary,
+               key_points = excluded.key_points,
+               insufficient_content = excluded.insufficient_content,
+               model = excluded.model,
+               error = excluded.error,
+               generated_at = excluded.generated_at""",
+        (job_id, filename, lecture_date, summary,
+         json.dumps(key_points or []), 1 if insufficient_content else 0,
+         model, error, datetime.now(timezone.utc).isoformat()),
+    )
+    conn.commit()
+    conn.close()
+    return True
+
+
+def get_lecture_notes(job_id: int, db_path: Path = DB_PATH) -> dict:
+    conn = get_connection(db_path)
+    row = conn.execute(
+        "SELECT * FROM lecture_notes WHERE job_id = ?", (job_id,)).fetchone()
+    conn.close()
+    return _notes_row_to_dict(row) if row else None
+
+
+def list_lecture_notes(limit: int = 50, db_path: Path = DB_PATH) -> list:
+    conn = get_connection(db_path)
+    rows = conn.execute(
+        "SELECT * FROM lecture_notes ORDER BY job_id DESC LIMIT ?", (limit,)
+    ).fetchall()
+    conn.close()
+    return [_notes_row_to_dict(r) for r in rows]
+
+
+def update_lecture_notes(job_id: int, summary: str = None,
+                         key_points: list = None, db_path: Path = DB_PATH) -> bool:
+    """Applies a student's edit and marks the row as theirs from then on.
+
+    Only summary and key_points are writable. source_quote travels inside
+    key_points and so can technically be edited too, which is deliberate: a
+    quote Whisper got wrong is exactly the thing worth fixing, and locking it
+    would make the evidence trail read as more authoritative than it is. What
+    is NOT writable is generated_at, model or error, because those describe
+    what the machine did and rewriting them would make the record dishonest.
+
+    Returns False when there is nothing to update, matching update_task."""
+    if summary is None and key_points is None:
+        return False
+
+    fields, values = [], []
+    if summary is not None:
+        fields.append("summary = ?")
+        values.append(summary)
+    if key_points is not None:
+        fields.append("key_points = ?")
+        values.append(json.dumps(key_points))
+    fields += ["edited = 1", "edited_at = ?"]
+    values += [datetime.now(timezone.utc).isoformat(), job_id]
+
+    conn = get_connection(db_path)
+    cur = conn.execute(
+        f"UPDATE lecture_notes SET {', '.join(fields)} WHERE job_id = ?", values)
+    conn.commit()
+    changed = cur.rowcount > 0
+    conn.close()
+    return changed
 
 
 # ---------------------------------------------------------------------

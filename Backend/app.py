@@ -366,6 +366,9 @@ _STAGE_TEXT = {
     "transcribing": "Transcribing with Whisper -- this is the slow part",
     "extracting": "Reading the transcript for assignments",
     "storing": "Saving what it found",
+    # Runs after the assignments are already committed, so a job that reaches
+    # this stage has already done the part that matters. See _generate_notes.
+    "summarising": "Writing up the key points",
 }
 
 
@@ -873,6 +876,62 @@ def api_delete_exam(exam_id):
 @app.route("/api/progress", methods=["GET"])
 def api_progress():
     return jsonify(db.progress_stats())
+
+
+# ---------------------------------------------------------------------
+# Lecture notes
+#
+# Keyed on job id rather than filename. A filename is what the robot happened
+# to call the recording and can repeat across days if the firmware's counter
+# resets; the job id is the thing that actually identifies one run of one
+# lecture, and it is already what the Lecture Sync page polls with.
+# ---------------------------------------------------------------------
+
+@app.route("/api/lectures/notes", methods=["GET"])
+def api_list_notes():
+    """Every lecture that has notes, newest first."""
+    return jsonify(db.list_lecture_notes())
+
+
+@app.route("/api/lectures/<int:job_id>/notes", methods=["GET"])
+def api_get_notes(job_id):
+    """404 here is a normal state, not a bug: lectures synced before this
+    feature existed have no row, and neither does one whose sync is still
+    running. The UI treats it as 'no notes yet' rather than an error."""
+    notes = db.get_lecture_notes(job_id)
+    if notes is None:
+        return jsonify({"error": "no notes for this lecture"}), 404
+    return jsonify(notes)
+
+
+@app.route("/api/lectures/<int:job_id>/notes", methods=["PATCH"])
+def api_update_notes(job_id):
+    """Saves the student's edits. Marks the row edited, which also protects it
+    from being overwritten if the lecture is ever re-synced (see
+    db.save_lecture_notes)."""
+    if db.get_lecture_notes(job_id) is None:
+        return jsonify({"error": "no notes for this lecture"}), 404
+
+    body = request.get_json(force=True, silent=True) or {}
+    summary = body.get("summary")
+    key_points = body.get("key_points")
+
+    # Validated rather than trusted, because this writes a JSON blob straight
+    # into a column the UI later renders. The shape check is cheap and the
+    # alternative is a malformed row that breaks the page for every lecture,
+    # not just this one.
+    if key_points is not None:
+        if not isinstance(key_points, list) or not all(
+                isinstance(k, dict) and isinstance(k.get("point"), str)
+                for k in key_points):
+            return jsonify({"error": "key_points must be a list of objects, each with a 'point' string"}), 400
+
+    if summary is not None and not isinstance(summary, str):
+        return jsonify({"error": "summary must be a string"}), 400
+
+    if not db.update_lecture_notes(job_id, summary=summary, key_points=key_points):
+        return jsonify({"error": "nothing to update -- send summary and/or key_points"}), 400
+    return jsonify(db.get_lecture_notes(job_id))
 
 
 if __name__ == "__main__":
