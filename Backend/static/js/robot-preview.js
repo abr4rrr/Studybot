@@ -24,6 +24,15 @@ function round(x, y, w, h, r, color) {
 function circle(x, y, r, color) {
   ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
 }
+function line(x1, y1, x2, y2, width, color) {
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+  ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.strokeStyle = color; ctx.stroke();
+}
+function smoothText(text, x, y, size, color = WHITE, centered = false, weight = 400) {
+  ctx.font = `${weight} ${size}px StudyBotTimer, sans-serif`;
+  ctx.textAlign = centered ? 'center' : 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = color; ctx.fillText(text, x, y, centered ? 268 : 245);
+}
 function button(x, y, w, label, color = '#3c3e46') {
   round(x, y, w, 48, 18, color); txt(label, x + w / 2, y + 16, 2, WHITE, true);
 }
@@ -37,18 +46,21 @@ function clock(sec) {
 function remaining(timer) { return timer.paused ? timer.left : Math.max(0, (timer.end - Date.now()) / 1000); }
 function timerScreen(timer, local) {
   const fraction = Math.min(1, remaining(timer) / timer.total);
-  ctx.lineWidth = 34; ctx.strokeStyle = '#262421'; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.arc(233, 212, 178, 0, Math.PI * 2); ctx.stroke();
+  ctx.lineWidth = 6; ctx.strokeStyle = '#262421'; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(233, 174, 148, 0, Math.PI * 2); ctx.stroke();
   ctx.strokeStyle = AMBER;
   if (fraction > 0) {
-    ctx.beginPath(); ctx.arc(233, 212, 178, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fraction); ctx.stroke();
+    ctx.beginPath(); ctx.arc(233, 174, 148, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fraction); ctx.stroke();
   }
-  txt(`${Math.round(timer.total / 60)} MIN`, 233, 120, 3, DIM, true);
-  txt(clock(remaining(timer)), 233, 180, 7, WHITE, true);
-  txt(local ? 'OFFLINE' : timer.label, 233, 256, 3, AMBER, true);
-  button(100, 305, 123, local ? (timer.paused ? 'Resume' : 'Pause') : 'Stop');
-  button(244, 305, 122, 'Reset', '#6f3e28');
-  txt(local ? 'Offline - swipe for apps' : 'Website - swipe for apps', 233, 393, 2, DIM, true);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+  ctx.font = '100 120px StudyBotTimer, sans-serif'; ctx.fillStyle = WHITE;
+  ctx.fillText(clock(remaining(timer)), 233, 210, 268);
+  ctx.font = '400 18px StudyBotTimer, sans-serif'; ctx.fillStyle = '#96918a';
+  ctx.fillText(timer.paused ? 'PAUSED' : local ? 'OFFLINE' : timer.label, 233, 247);
+  circle(133, 377, 44, '#37373a'); circle(133, 377, 41, '#28282a');
+  circle(333, 377, 44, '#4a330f'); circle(333, 377, 41, '#261c0c');
+  ctx.fillStyle = WHITE; ctx.fillText(local ? 'Cancel' : 'Stop', 133, 383);
+  ctx.fillStyle = AMBER; ctx.fillText(local ? (timer.paused ? 'Resume' : 'Pause') : 'Reset', 333, 383);
 }
 function wrap(value, width = 24) {
   const lines = []; let text = value;
@@ -110,7 +122,7 @@ function draw() {
       : sim.page === 'record' ? `Record class: ${sim.recording ? 'Recording ' + clock((Date.now() - sim.recordStart) / 1000) + '. Stop recording.' : 'Ready to record. Record button.'}`
         : sim.page === 'planner' ? 'Reminders: ' + sim.items.slice(sim.listPage * 3, sim.listPage * 3 + 3).map(i => i.subject + ': ' + i.title + ' ' + i.date).join('; ')
           : sim.page === 'detail' ? `${sim.detail.subject}: ${sim.detail.title}. ${sim.detail.notes || ''}`
-            : active && (sim.page === 'face' || sim.page === 'local') ? `${sim.local ? 'Offline' : 'Website'} timer: ${clock(remaining(active))}. ${active.paused ? 'Paused. Resume.' : sim.local ? 'Pause.' : 'Stop.'} Reset.`
+            : active && (sim.page === 'face' || sim.page === 'local') ? `${sim.local ? 'Offline' : 'Website'} timer: ${clock(remaining(active))}. ${sim.local ? active.paused ? 'Cancel. Paused. Resume.' : 'Cancel. Pause.' : 'Stop. Reset.'}`
               : sim.page === 'local' ? `Offline timer: ${sim.minutes} minutes. Start.`
                 : sim.zapUntil > Date.now() ? 'Zap face animation.' : `${sim.mode === 'sleepy' ? 'Awake' : sim.mode} robot face. Swipe sideways for apps. Swipe down from the SD-card edge for controls. Double tap for zap.`;
   const badge = !sim.controls && sim.recording && (sim.page === 'face' || (sim.page === 'local' && sim.local));
@@ -124,11 +136,26 @@ function draw() {
     else faceScreen();
   }
   if (sim.page === 'apps') {
-    header('Apps', 'Back arrow for face');
-    [['Record class', 'Start / stop recording', RED, '●'], ['Reminders', 'Assignments & exams', '#48ade5', '≡'], ['Offline timer', 'Works without WiFi', AMBER, '◷']].forEach((a, i) => {
-      const y = 119 + i * 99;
-      circle(88, y + 32, 31, a[2]); txt(a[3], 88, y + 10, 4, WHITE, true);
-      txt(a[0], 132, y + 8, 3); txt(a[1], 132, y + 42, 1.5, DIM);
+    line(113, 59, 101, 70, 2.8, DIM); line(101, 70, 113, 81, 2.8, DIM);
+    smoothText('Apps', 233, 79, 32, WHITE, true, 500);
+    [['Record class', 'Record your lesson', RED, '#2c1319'], ['Reminders', 'Tasks and exams', '#48ade5', '#10222c'], ['Offline timer', 'Focus anywhere', AMBER, '#2a1f0f']].forEach((a, i) => {
+      const y = 154 + i * 96;
+      circle(88, y, 27, a[3]);
+      if (i === 0) {
+        line(88, y - 11, 88, y + 1, 8, a[2]);
+        [[77, y - 3, 77, y + 4], [77, y + 4, 83, y + 10], [83, y + 10, 93, y + 10],
+          [93, y + 10, 99, y + 4], [99, y + 4, 99, y - 3], [88, y + 10, 88, y + 16],
+          [82, y + 16, 94, y + 16]].forEach(p => line(...p, 2.4, a[2]));
+      } else if (i === 1) {
+        [[77, y - 14, 99, y - 14], [99, y - 14, 99, y + 14],
+          [99, y + 14, 77, y + 14], [77, y + 14, 77, y - 14]].forEach(p => line(...p, 2.4, a[2]));
+        for (let k = 0; k < 3; k++) line(82, y - 7 + k * 7, 94, y - 7 + k * 7, 2, a[2]);
+      } else {
+        circle(88, y, 16, a[2]); circle(88, y, 14, a[3]);
+        line(88, y, 88, y - 9, 2.4, a[2]); line(88, y, 95, y + 4, 2.4, a[2]);
+      }
+      smoothText(a[0], 137, y - 2, 26); smoothText(a[1], 137, y + 25, 18, DIM);
+      if (i < 2) line(137, y + 46, 382, y + 46, 1, '#1e1e20');
     });
   }
   if (sim.page === 'record') {
@@ -198,15 +225,21 @@ function tap(x, y) {
     draw(); return;
   }
   const timer = sim.local || sim.web;
-  if ((sim.page === 'face' || (sim.page === 'local' && sim.local)) && timer && y >= 304 && y <= 358) {
-    if (x >= 100 && x <= 223) {
+  if ((sim.page === 'face' || (sim.page === 'local' && sim.local)) && timer) {
+    const leftHit = (x - 133) ** 2 + (y - 377) ** 2 <= 48 ** 2;
+    const rightHit = (x - 333) ** 2 + (y - 377) ** 2 <= 48 ** 2;
+    if (leftHit) {
+      if (sim.local) { sim.local = null; sim.page = 'local'; } else stopWeb();
+      draw(); return;
+    }
+    if (rightHit) {
       if (sim.local) {
         const t = sim.local;
         if (t.paused) { t.end = Date.now() + t.left * 1000; t.paused = false; }
         else { t.left = remaining(t); t.paused = true; }
       } else stopWeb();
-    } else if (x >= 244 && x <= 366) { if (sim.local) { sim.local = null; sim.page = 'local'; } else stopWeb(); }
-    draw(); return;
+      draw(); return;
+    }
   }
   if (sim.page !== 'face' && x >= 60 && x <= 118 && y >= 28 && y <= 91) { back(); return; }
   if (sim.page === 'face' && !timer) {
@@ -217,9 +250,9 @@ function tap(x, y) {
   } else {
     sim.lastTap = null;
     if (sim.page === 'apps') {
-      if (y >= 115 && y <= 203) sim.page = 'record';
-      else if (y >= 215 && y <= 302) sim.page = 'planner';
-      else if (y >= 314 && y <= 405) sim.page = 'local';
+      if (y >= 110 && y <= 198) sim.page = 'record';
+      else if (y >= 206 && y <= 294) sim.page = 'planner';
+      else if (y >= 302 && y <= 390) sim.page = 'local';
     } else if (sim.page === 'record' && x >= 119 && x <= 347 && y >= 326 && y <= 374) record();
     else if (sim.page === 'local' && !sim.local) {
       if (y >= 247 && y <= 295) {

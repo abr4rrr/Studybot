@@ -1,6 +1,7 @@
 #include "Arduino_GFX_Library.h"
 #include "StudyBotInput.h"
 #include "StudyBotRecording.h"
+#include "StudyBotTimerAssets.h"
 #include "TouchDrvCST.hpp"
 #include <ESP_I2S.h>
 #include <ESPmDNS.h>
@@ -791,6 +792,8 @@ void handleStatus() {
   json += "\"planner_http_status\":" + String(plannerHttpStatus) + ",";
   json += "\"in_control_center\":" + String(inControlCenter ? "true" : "false") + ",";
   json += "\"timer_active\":" + String(timerActive ? "true" : "false") + ",";
+  json += "\"timer_local\":" + String(timerActive && timerIsLocal ? "true" : "false") + ",";
+  json += "\"timer_paused\":" + String(timerActive && timerPaused ? "true" : "false") + ",";
   json += "\"timer_remaining\":" + String(timerActive ? timerRemainingSec : 0) + ",";
   json += "\"timer_total\":" + String(timerActive ? timerTotalSec : 0) + ",";
   json += "\"audio_hardware_ready\":" + String(audioHardwareReady ? "true" : "false") + ",";
@@ -1587,23 +1590,6 @@ void drawStyledFace(EyeMode m, float scale) {
   flushFrame();
 }
 
-void drawThickArc(int16_t cx, int16_t cy, int16_t radius, int16_t thickness, float startDeg,
-                  float sweepDeg, uint16_t color) {
-  if (sweepDeg <= 0)
-    return;
-  int16_t r = thickness / 2;
-
-  int steps = (int)(sweepDeg / 0.6f);
-  if (steps < 2)
-    steps = 2;
-  for (int i = 0; i <= steps; i++) {
-    float a = (startDeg + (sweepDeg * i) / steps) * DEG_TO_RAD;
-    int16_t px = cx + (int16_t)(radius * cos(a));
-    int16_t py = cy + (int16_t)(radius * sin(a));
-    canvas->fillCircle(px, py, r, color);
-  }
-}
-
 void drawCenteredText(const char *text, int16_t cy, uint8_t size, uint16_t color) {
   int16_t w = (int16_t)(strlen(text) * 6 * size);
   canvas->setTextColor(color);
@@ -1612,57 +1598,127 @@ void drawCenteredText(const char *text, int16_t cy, uint8_t size, uint16_t color
   canvas->print(text);
 }
 
+uint16_t timerBlend(uint16_t foreground, uint16_t background, uint8_t alpha) {
+  uint16_t inverse = 255 - alpha;
+  uint16_t r = (((foreground >> 11) * alpha + (background >> 11) * inverse) / 255);
+  uint16_t g = ((((foreground >> 5) & 63) * alpha + ((background >> 5) & 63) * inverse) / 255);
+  uint16_t b = (((foreground & 31) * alpha + (background & 31) * inverse) / 255);
+  return (r << 11) | (g << 5) | b;
+}
+int timerFrameIndex(int x, int y) {
+  // Direct framebuffer drawing must keep the canvas's existing orientation.
+  switch (SCREEN_ROTATION) {
+  case 1:
+    return x * LCD_HEIGHT + LCD_HEIGHT - 1 - y;
+  case 2:
+    return (LCD_HEIGHT - 1 - y) * LCD_WIDTH + LCD_WIDTH - 1 - x;
+  case 3:
+    return (LCD_WIDTH - 1 - x) * LCD_HEIGHT + y;
+  default:
+    return y * LCD_WIDTH + x;
+  }
+}
+void timerCircle(float cx, float cy, float radius, uint16_t color) {
+  uint16_t *frame = canvas->getFramebuffer();
+  float inner = (radius - 0.5f) * (radius - 0.5f);
+  float outer = (radius + 0.5f) * (radius + 0.5f);
+  for (int y = max(0, (int)floorf(cy - radius - 1)); y <= min(465, (int)ceilf(cy + radius + 1)); y++) {
+    for (int x = max(0, (int)floorf(cx - radius - 1)); x <= min(465, (int)ceilf(cx + radius + 1)); x++) {
+      float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
+      float distance = dx * dx + dy * dy;
+      if (distance >= outer)
+        continue;
+      uint8_t alpha = distance <= inner ? 255 : (uint8_t)(255 * (radius + 0.5f - sqrtf(distance)));
+      int index = timerFrameIndex(x, y);
+      frame[index] = timerBlend(color, frame[index], alpha);
+    }
+  }
+}
+void timerLine(float x1, float y1, float x2, float y2, float radius, uint16_t color) {
+  uint16_t *frame = canvas->getFramebuffer();
+  float dx = x2 - x1, dy = y2 - y1, length = dx * dx + dy * dy;
+  for (int y = max(0, (int)floorf(min(y1, y2) - radius - 1));
+       y <= min(LCD_HEIGHT - 1, (int)ceilf(max(y1, y2) + radius + 1)); y++) {
+    for (int x = max(0, (int)floorf(min(x1, x2) - radius - 1));
+         x <= min(LCD_WIDTH - 1, (int)ceilf(max(x1, x2) + radius + 1)); x++) {
+      float t = length > 0 ? constrain(((x + 0.5f - x1) * dx + (y + 0.5f - y1) * dy) / length, 0.0f, 1.0f) : 0;
+      float px = x + 0.5f - x1 - t * dx, py = y + 0.5f - y1 - t * dy;
+      float coverage = constrain(radius + 0.5f - sqrtf(px * px + py * py), 0.0f, 1.0f);
+      if (coverage > 0) {
+        int index = timerFrameIndex(x, y);
+        frame[index] = timerBlend(color, frame[index], (uint8_t)(255 * coverage));
+      }
+    }
+  }
+}
+const TimerGlyph *timerGlyph(char c, const TimerGlyph *glyphs, size_t count) {
+  for (size_t i = 0; i < count; i++)
+    if (glyphs[i].character == c)
+      return &glyphs[i];
+  return nullptr;
+}
+void timerText(const char *text, int centerX, int baseline, const TimerGlyph *glyphs,
+               size_t count, uint16_t color, int maxWidth = 268, bool centered = true) {
+  int width = 0;
+  for (const char *p = text; *p; p++) {
+    const TimerGlyph *glyph = timerGlyph(*p, glyphs, count);
+    if (glyph)
+      width += glyph->advance;
+  }
+  float scale = width > maxWidth ? (float)maxWidth / width : 1.0f;
+  float cursor = centered ? centerX - width * scale / 2 : centerX;
+  uint16_t *frame = canvas->getFramebuffer();
+  for (const char *p = text; *p; p++) {
+    const TimerGlyph *glyph = timerGlyph(*p, glyphs, count);
+    if (!glyph)
+      continue;
+    int left = (int)(cursor + glyph->x * scale), top = baseline + (int)(glyph->y * scale);
+    for (int y = 0; y < (int)(glyph->height * scale); y++) {
+      for (int x = 0; x < (int)(glyph->width * scale); x++) {
+        int px = left + x, py = top + y;
+        if (px < 0 || px >= LCD_WIDTH || py < 0 || py >= LCD_HEIGHT)
+          continue;
+        int source = glyph->offset + (int)(y / scale) * glyph->width + (int)(x / scale);
+        uint8_t alpha = pgm_read_byte(timerGlyphAlpha + source);
+        if (alpha) {
+          int index = timerFrameIndex(px, py);
+          frame[index] = timerBlend(color, frame[index], alpha);
+        }
+      }
+    }
+    cursor += glyph->advance * scale;
+  }
+}
 void drawTimerScreen(float remainingF) {
   canvas->fillScreen(BG_COLOR);
-
-  const int16_t cx = LCD_WIDTH / 2;
-  const int16_t cy = 212;
-  const int16_t radius = 178;
-  const int16_t thickness = 34;
-
   long remaining = timerRemainingSec < 0 ? 0 : timerRemainingSec;
   float arcSeconds = (remainingF >= 0.0f) ? remainingF : (float)remaining;
-  if (arcSeconds < 0.0f)
-    arcSeconds = 0.0f;
-  float frac = (timerTotalSec > 0) ? arcSeconds / (float)timerTotalSec : 0.0f;
-  if (frac > 1.0f)
-    frac = 1.0f;
-
-  drawThickArc(cx, cy, radius, thickness, 0, 359.4f, TIMER_TRACK_COLOR);
-
-  if (frac > 0.001f) {
-    drawThickArc(cx, cy, radius, thickness, -90.0f, 360.0f * frac, TIMER_ARC_COLOR);
+  float fraction = timerTotalSec > 0 ? constrain(arcSeconds / timerTotalSec, 0.0f, 1.0f) : 0;
+  uint16_t phase = (uint16_t)(fraction * 65535);
+  uint16_t *frame = canvas->getFramebuffer();
+  for (const auto &pixel : timerRingPixels) {
+    uint16_t color = fraction > 0 && pixel.phase <= phase ? TIMER_ARC_COLOR : TIMER_TRACK_COLOR;
+    int index = timerFrameIndex(pixel.offset % LCD_WIDTH, pixel.offset / LCD_WIDTH);
+    frame[index] = timerBlend(color, BG_COLOR, pixel.alpha);
   }
-
-  int16_t knobX = cx + (int16_t)(radius * cos(-90.0f * DEG_TO_RAD));
-  int16_t knobY = cy + (int16_t)(radius * sin(-90.0f * DEG_TO_RAD));
-  canvas->fillCircle(knobX, knobY, thickness / 2 + 4, TIMER_ARC_COLOR);
-  canvas->fillCircle(knobX, knobY, thickness / 2 - 6, BG_COLOR);
-
-  char caption[16];
-  snprintf(caption, sizeof(caption), "%ld MIN", timerTotalSec / 60);
-  drawCenteredText(caption, cy - 92, 3, TIMER_DIM_COLOR);
-
-  long shown = remaining;
+  if (fraction > 0 && fraction < 1) {
+    float angle = -PI / 2 + 2 * PI * fraction;
+    timerCircle(233, 26, 3, TIMER_ARC_COLOR);
+    timerCircle(233 + 148 * cosf(angle), 174 + 148 * sinf(angle), 3, TIMER_ARC_COLOR);
+  }
   char clock[12];
-  snprintf(clock, sizeof(clock), "%02ld:%02ld", shown / 60, shown % 60);
-  drawCenteredText(clock, cy - 32, 8, TIMER_TEXT_COLOR);
-
-  char label[16];
-  timerLabel.toCharArray(label, sizeof(label));
-  drawCenteredText(label, cy + 44, 3, TIMER_ARC_COLOR);
-  canvas->fillRoundRect(100, 305, 123, 48, 18, RGB565(60, 62, 70));
-  canvas->fillRoundRect(244, 305, 122, 48, 18, RGB565(111, 62, 40));
-  const char *left = timerIsLocal ? (timerPaused ? "Resume" : "Pause") : "Stop";
-  canvas->setTextSize(2);
-  canvas->setTextColor(RGB565_WHITE);
-  canvas->setCursor(100 + (123 - strlen(left) * 12) / 2, 321);
-  canvas->print(left);
-  canvas->setCursor(275, 321);
-  canvas->print("Reset");
-  drawCenteredText(timerIsLocal ? "Offline - swipe for apps" : "Website - swipe for apps", 393, 2,
-                   TIMER_DIM_COLOR);
-
+  snprintf(clock, sizeof(clock), "%02ld:%02ld", remaining / 60, remaining % 60);
+  timerText(clock, 233, 210, timerDigits, sizeof(timerDigits) / sizeof(TimerGlyph), TIMER_TEXT_COLOR);
+  const char *label = timerPaused ? "PAUSED" : timerIsLocal ? "OFFLINE" : timerLabel.c_str();
+  timerText(label, 233, 247, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR);
+  timerCircle(133, 377, 44, RGB565(55, 55, 58));
+  timerCircle(133, 377, 41, RGB565(40, 40, 42));
+  timerCircle(333, 377, 44, RGB565(74, 51, 15));
+  timerCircle(333, 377, 41, RGB565(38, 28, 12));
+  timerText(timerIsLocal ? "Cancel" : "Stop", 133, 383, timerLabels,
+            sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_TEXT_COLOR);
+  timerText(timerIsLocal ? (timerPaused ? "Resume" : "Pause") : "Reset", 333, 383,
+            timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_ARC_COLOR);
   flushFrame();
   canvas->setTextSize(1);
 }
@@ -2394,28 +2450,43 @@ void finishAppFrame() {
   canvas->setTextSize(1);
 }
 void drawAppsScreen() {
-  appHeader("Apps", "Back arrow for face");
+  canvas->fillScreen(BG_COLOR);
+  timerLine(113, 59, 101, 70, 1.4f, TIMER_DIM_COLOR);
+  timerLine(101, 70, 113, 81, 1.4f, TIMER_DIM_COLOR);
+  timerText("Apps", 233, 79, appHeading, sizeof(appHeading) / sizeof(TimerGlyph), RGB565_WHITE);
   const char *names[] = {"Record class", "Reminders", "Offline timer"};
-  const char *hints[] = {"Start / stop recording", "Assignments & exams", "Works without WiFi"};
+  const char *hints[] = {"Record your lesson", "Tasks and exams", "Focus anywhere"};
   uint16_t colors[] = {RGB565(238, 74, 99), RGB565(72, 173, 229), RGB565(246, 159, 37)};
+  uint16_t backgrounds[] = {RGB565(44, 19, 25), RGB565(16, 34, 44), RGB565(42, 31, 15)};
   for (int i = 0; i < 3; i++) {
-    int y = 119 + i * 99;
-    canvas->fillCircle(88, y + 32, 31, colors[i]);
+    int y = 154 + i * 96;
+    timerCircle(88, y, 27, backgrounds[i]);
     if (i == 0) {
-      canvas->drawRoundRect(79, y + 12, 18, 31, 9, RGB565_WHITE);
-      canvas->drawRoundRect(72, y + 26, 32, 24, 12, RGB565_WHITE);
-      canvas->drawLine(88, y + 50, 88, y + 57, RGB565_WHITE);
+      timerLine(88, y - 11, 88, y + 1, 4, colors[i]);
+      timerLine(77, y - 3, 77, y + 4, 1.2f, colors[i]);
+      timerLine(77, y + 4, 83, y + 10, 1.2f, colors[i]);
+      timerLine(83, y + 10, 93, y + 10, 1.2f, colors[i]);
+      timerLine(93, y + 10, 99, y + 4, 1.2f, colors[i]);
+      timerLine(99, y + 4, 99, y - 3, 1.2f, colors[i]);
+      timerLine(88, y + 10, 88, y + 16, 1.2f, colors[i]);
+      timerLine(82, y + 16, 94, y + 16, 1.2f, colors[i]);
     } else if (i == 1) {
-      canvas->drawRoundRect(72, y + 12, 32, 39, 4, RGB565_WHITE);
+      timerLine(77, y - 14, 99, y - 14, 1.2f, colors[i]);
+      timerLine(99, y - 14, 99, y + 14, 1.2f, colors[i]);
+      timerLine(99, y + 14, 77, y + 14, 1.2f, colors[i]);
+      timerLine(77, y + 14, 77, y - 14, 1.2f, colors[i]);
       for (int k = 0; k < 3; k++)
-        canvas->drawLine(79, y + 23 + k * 9, 98, y + 23 + k * 9, RGB565_WHITE);
+        timerLine(82, y - 7 + k * 7, 94, y - 7 + k * 7, 1, colors[i]);
     } else {
-      canvas->drawCircle(88, y + 32, 19, RGB565_WHITE);
-      canvas->drawLine(88, y + 32, 88, y + 19, RGB565_WHITE);
-      canvas->drawLine(88, y + 32, 98, y + 36, RGB565_WHITE);
+      timerCircle(88, y, 16, colors[i]);
+      timerCircle(88, y, 14, backgrounds[i]);
+      timerLine(88, y, 88, y - 9, 1.2f, colors[i]);
+      timerLine(88, y, 95, y + 4, 1.2f, colors[i]);
     }
-    appText(names[i], 132, y + 8, 3, RGB565_WHITE);
-    appText(hints[i], 132, y + 42, 2, TIMER_DIM_COLOR);
+    timerText(names[i], 137, y - 2, appNames, sizeof(appNames) / sizeof(TimerGlyph), RGB565_WHITE, 245, false);
+    timerText(hints[i], 137, y + 25, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR, 245, false);
+    if (i < 2)
+      timerLine(137, y + 46, 382, y + 46, 0.5f, RGB565(30, 30, 32));
   }
   finishAppFrame();
 }
@@ -2582,29 +2653,32 @@ void stopTimerFromTouch(bool reset) {
   }
 }
 void handleAppTap(int16_t x, int16_t y) {
-  if ((uiPage == UI_FACE || (uiPage == UI_LOCAL_TIMER && timerIsLocal)) && timerActive &&
-      y >= 304 && y <= 358) {
-    if (x >= 100 && x <= 223) {
+  if ((uiPage == UI_FACE || (uiPage == UI_LOCAL_TIMER && timerIsLocal)) && timerActive) {
+    int dy = y - 377, leftDx = x - 133, rightDx = x - 333;
+    if (leftDx * leftDx + dy * dy <= 48 * 48) {
+      stopTimerFromTouch(false);
+      return;
+    }
+    if (rightDx * rightDx + dy * dy <= 48 * 48) {
       if (timerIsLocal) {
         timerPaused = !timerPaused;
         timerLastTickMs = millis();
         drawTimerScreen();
       } else
-        stopTimerFromTouch(false);
-    } else if (x >= 244 && x <= 366)
-      stopTimerFromTouch(true);
-    return;
+        stopTimerFromTouch(true);
+      return;
+    }
   }
   if (uiPage != UI_FACE && hitTest(x, y, 60, 28, 118, 91)) {
     appBack();
     return;
   }
   if (uiPage == UI_APPS) {
-    if (y >= 115 && y <= 203)
+    if (y >= 110 && y <= 198)
       uiPage = UI_RECORD;
-    else if (y >= 215 && y <= 302)
+    else if (y >= 206 && y <= 294)
       uiPage = UI_PLANNER;
-    else if (y >= 314 && y <= 405)
+    else if (y >= 302 && y <= 390)
       uiPage = UI_LOCAL_TIMER;
     drawCurrentApp();
   } else if (uiPage == UI_RECORD && hitTest(x, y, 119, 326, 347, 374)) {
@@ -2884,7 +2958,7 @@ void loop() {
       }
     }
 
-    int arcDeg = (timerTotalSec > 0) ? (int)(360.0f * remainingF / (float)timerTotalSec) : 0;
+    int arcDeg = (timerTotalSec > 0) ? (int)(65535.0f * remainingF / timerTotalSec) : 0;
     bool digitsChanged = (timerRemainingSec != lastDrawnTimerSec);
     bool arcMoved = (arcDeg != lastDrawnArcDeg);
     bool rateOk = (now - lastTimerDrawMs >= 80);
