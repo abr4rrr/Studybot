@@ -5,11 +5,11 @@
 <section class="wrap" style="max-width:420px; margin:80px auto 120px;">
 
   <h1 style="font-size:30px; margin-bottom:6px;">Sign in</h1>
-  <p style="font-size:14.5px; color:var(--muted); margin-bottom:26px;">
+  <p style="font-size:14.5px; color:var(--ink-2); margin-bottom:26px;">
     Your planner and journal are behind this.
   </p>
 
-  {% if no_password %}
+  {% if no_password and not demo_mode %}
     <div style="background:#4a2f16; color:#ffd9a8; border-radius:10px; padding:14px 16px; font-size:13.5px; line-height:1.55; margin-bottom:20px;">
       <strong>No password is set on this server.</strong><br>
       It currently answers only requests from its own network. To reach it from
@@ -32,9 +32,22 @@
     <input type="password" id="password" name="password" autocomplete="current-password"
            autofocus required
            style="width:100%; padding:12px 14px; border-radius:10px; border:1px solid #3a352d;
-                  background:#1b1712; color:var(--cream); font-size:15px; margin-bottom:16px;">
-    <button type="submit" class="btn btn-primary" style="width:100%;">Sign in</button>
+                  background:#1b1712; color:#fff; -webkit-text-fill-color:#fff; caret-color:#fff; font-size:15px; margin-bottom:8px;">
+    <button type="button" id="show-password" class="btn btn-ghost btn-sm" aria-controls="password" aria-pressed="false" style="margin-bottom:16px;">Show password</button>
+    <button type="submit" class="btn btn-blue" style="width:100%;">Sign in</button>
   </form>
 
 </section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.getElementById('show-password').addEventListener('click', function () {
+  const input = document.getElementById('password');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  this.textContent = show ? 'Hide password' : 'Show password';
+  this.setAttribute('aria-pressed', String(show));
+});
+</script>
 {% endblock %}

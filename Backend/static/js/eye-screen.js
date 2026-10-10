@@ -37,15 +37,15 @@ class EyeScreen {
 
   // [minMs, maxMs] gap before the next blink/animation beat, per mode --
   // mirrors the random(2500,6000) idle-blink pacing in the firmware, with
-  // urgent tuned noticeably faster (nervous) and sleepy slower (drowsy).
+  // urgent tuned noticeably faster and the calm default slower.
   static NEXT_BEAT_RANGE = {
-    relaxed: [2500, 6000],
-    sleepy: [4000, 8000],
+    relaxed: [4000, 8000],
+    sleepy: [2500, 6000],
     angry: [3000, 6000],
     urgent: [1400, 2800],
   };
 
-  static BEAT_DURATION = { relaxed: 260, angry: 320, urgent: 380, sleepy: 950 };
+  static BEAT_DURATION = { relaxed: 950, angry: 320, urgent: 380, sleepy: 260 };
 
   constructor(canvas) {
     this.canvas = canvas;
@@ -150,10 +150,11 @@ class EyeScreen {
   }
 
   // ---- per-mode frame render ----
-  _renderRelaxed(now, leftX, rightX) {
+  // Keep the existing "sleepy" protocol value for 1-2 tasks.
+  _renderAwake(now, leftX, rightX) {
     let openness = EyeScreen.IDLE_OPENNESS;
     if (this.state === "beat") {
-      const t = Math.min(1, (now - this.beatStart) / EyeScreen.BEAT_DURATION.relaxed);
+      const t = Math.min(1, (now - this.beatStart) / EyeScreen.BEAT_DURATION.sleepy);
       const f = t < 0.5 ? 1 - t / 0.5 : (t - 0.5) / 0.5; // 1 -> 0 -> 1 (open -> closed -> open)
       openness = EyeScreen.BLINK_OPENNESS + (EyeScreen.IDLE_OPENNESS - EyeScreen.BLINK_OPENNESS) * f;
       if (t >= 1) this._endBeat(now);
@@ -162,10 +163,10 @@ class EyeScreen {
     this._relaxedEye(rightX, EyeScreen.EYE_CENTER_Y, openness);
   }
 
-  _renderSleepy(now, leftX, rightX) {
+  _renderRelaxed(now, leftX, rightX) {
     let offsetX = 0, bubbleT = 0, showBubble = false;
     if (this.state === "beat") {
-      const dur = EyeScreen.BEAT_DURATION.sleepy;
+      const dur = EyeScreen.BEAT_DURATION.relaxed;
       const t = now - this.beatStart;
       const growEnd = dur * 0.47, holdEnd = dur * 0.63;
       if (t < growEnd) { showBubble = true; bubbleT = t / growEnd; }
@@ -218,7 +219,7 @@ class EyeScreen {
     const leftX = EyeScreen.W / 2 - EyeScreen.EYE_OFFSET_X;
     const rightX = EyeScreen.W / 2 + EyeScreen.EYE_OFFSET_X;
     switch (this.mode) {
-      case "sleepy": this._renderSleepy(now, leftX, rightX); break;
+      case "sleepy": this._renderAwake(now, leftX, rightX); break;
       case "angry": this._renderAngry(now, leftX, rightX); break;
       case "urgent": this._renderUrgent(now, leftX, rightX); break;
       default: this._renderRelaxed(now, leftX, rightX); break;

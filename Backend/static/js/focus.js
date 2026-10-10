@@ -1,0 +1,168 @@
+// The server stores one deadline. Browser and robot count down from it.
+const state = { phase: 'idle', startedAt: null, durationMs: 25 * 60000,
+  sessionStartIso: null, sessionId: null, serverSaved: false, finishing: false };
+const CIRC = 2 * Math.PI * 88;
+let commandQueue = Promise.resolve();
+let pendingCommands = 0;
+let polling = false;
+let resetVersion = 0;
+function mirrorNote(text) { $('robot-mirror').textContent = text; }
+function queueCommand(fn) {
+  pendingCommands++;
+  const result = commandQueue.then(fn);
+  commandQueue = result.catch(() => {}).finally(() => { pendingCommands--; });
+  return result;
+}
+function fmtClock(ms) {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+}
+function workMinutes() { return Math.min(180, Math.max(1, parseInt($('f-work').value, 10) || 25)); }
+function breakMinutes() { return Math.min(60, Math.max(1, parseInt($('f-break').value, 10) || 5)); }
+function render() {
+  const remaining = state.phase === 'idle' ? state.durationMs : Math.max(0, state.durationMs - (Date.now() - state.startedAt));
+  $('time').textContent = fmtClock(remaining);
+  $('dial-prog').setAttribute('stroke-dashoffset', String(CIRC * (state.durationMs ? 1 - remaining / state.durationMs : 0)));
+  $('phase').textContent = state.phase === 'work' ? 'focusing' : state.phase === 'break' ? 'break' : 'ready';
+  $('dial').classList.toggle('break', state.phase === 'break');
+  $('start-btn').disabled = state.phase !== 'idle' || state.finishing;
+  $('stop-btn').disabled = state.phase === 'idle' || state.finishing;
+  if (state.phase !== 'idle' && remaining <= 0 && !state.finishing) finishPhase(true);
+}
+function beginPhase(phase, minutes) {
+  state.phase = phase;
+  state.durationMs = minutes * 60000;
+  state.startedAt = Date.now();
+  state.sessionId = crypto.randomUUID();
+  state.serverSaved = false;
+  if (phase === 'work') state.sessionStartIso = new Date().toISOString();
+  const sessionId = state.sessionId;
+  const startedAt = state.startedAt;
+  const durationMs = state.durationMs;
+  mirrorNote('Sending timer to the robot…');
+  render();
+  queueCommand(async () => {
+    const data = await postJSON('/api/robot/timer', {
+      action: 'start', session_id: sessionId,
+      remaining: Math.max(0, Math.ceil((durationMs - (Date.now() - startedAt)) / 1000)),
+      total: durationMs / 1000, label: phase === 'work' ? 'FOCUS' : 'BREAK'
+    });
+    if (state.sessionId === sessionId && state.phase !== 'idle') {
+      state.serverSaved = true;
+      // Measure server time at receipt; frequent reads correct network drift.
+      state.startedAt = Date.now() - (durationMs - Math.max(0, data.timer.ends_at - data.server_time) * 1000);
+      mirrorNote('Timer saved. Robot updates on its next sync.');
+    }
+  }).catch(() => mirrorNote('Timer is running here. Server connection failed; robot sync is unavailable.'));
+}
+function stopRobotTimer(sessionId) {
+  mirrorNote('Sending stop to the robot…');
+  // Queue behind any in-flight start. Retry stops until acknowledged, even
+  // when no robot has ever been reachable directly from the laptop.
+  return queueCommand(async () => {
+    for (;;) {
+      try {
+        await postJSON('/api/robot/timer/stop', sessionId ? {session_id: sessionId} : {});
+        mirrorNote('Stop saved. Robot clears the timer on its next sync.');
+        return;
+      } catch (e) {
+        mirrorNote('Robot stop pending. Reconnecting to the server…');
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
+    }
+  });
+}
+async function finishPhase(ranOut, remotelyStopped = false) {
+  if (state.phase === 'idle' || state.finishing) return;
+  state.finishing = true;
+  const version = resetVersion;
+  const wasWork = state.phase === 'work';
+  const plannedMs = state.durationMs;
+  const actualSeconds = Math.round(Math.min(Date.now() - state.startedAt, plannedMs) / 1000);
+  const startedIso = state.sessionStartIso;
+  const sessionId = state.sessionId;
+  const subject = $('f-subject').value.trim() || null;
+  const taskId = $('f-task').value ? Number($('f-task').value) : null;
+  state.phase = 'idle';
+  state.startedAt = null;
+  state.serverSaved = false;
+  state.durationMs = (wasWork && ranOut ? breakMinutes() : workMinutes()) * 60000;
+  if (!remotelyStopped) stopRobotTimer(sessionId);
+  else mirrorNote('Stopped from the robot or another browser.');
+  render();
+  let note = wasWork ? 'Too short to log.' : 'Break over.';
+  if (wasWork && actualSeconds >= 30) {
+    try {
+      await postJSON('/api/focus-sessions', {started_at: startedIso, ended_at: new Date().toISOString(),
+        planned_minutes: Math.round(plannedMs / 60000), actual_seconds: actualSeconds,
+        subject, task_id: taskId, completed: !!ranOut, timer_session_id: sessionId});
+      note = ranOut ? `Logged ${Math.round(actualSeconds / 60)} min. Take a break.` : `Stopped early. Logged ${Math.round(actualSeconds / 60)} min.`;
+      loadTodayCount();
+    } catch (e) { note = 'Session finished, but saving it failed: ' + e.message; }
+  }
+  state.finishing = false;
+  if (version !== resetVersion) { render(); return; }
+  $('note').textContent = note;
+  if (wasWork && ranOut) beginPhase('break', breakMinutes());
+  render();
+}
+async function pollTimer() {
+  if (polling || pendingCommands || state.finishing) return;
+  polling = true;
+  const version = resetVersion;
+  const sessionId = state.sessionId;
+  try {
+    const response = await fetch('/api/robot/timer', {cache: 'no-store'});
+    if (!response.ok) throw new Error('server unavailable');
+    const data = await response.json();
+    if (pendingCommands || state.finishing || version !== resetVersion || sessionId !== state.sessionId) return;
+    const timer = data.timer;
+    if (state.phase !== 'idle' && state.serverSaved && (!timer.active || timer.session_id !== state.sessionId)) {
+      // At the natural deadline, render() owns completion and the break.
+      if (timer.just_finished && timer.session_id === state.sessionId) finishPhase(true);
+      else finishPhase(false, true);
+    } else if (timer.active && (state.phase === 'idle' || timer.session_id === state.sessionId)) {
+      state.phase = timer.label === 'BREAK' ? 'break' : 'work';
+      state.sessionId = timer.session_id;
+      state.serverSaved = true;
+      state.durationMs = timer.total * 1000;
+      state.startedAt = Date.now() - (state.durationMs - (timer.ends_at - data.server_time) * 1000);
+      state.sessionStartIso = new Date(state.startedAt).toISOString();
+      mirrorNote(data.device.online ? 'Robot connected · timer synced' : 'Timer saved · waiting for robot connection');
+    }
+    render();
+  } catch (e) { /* Keep the local clock through a temporary connection loss. */ }
+  finally { polling = false; }
+}
+$('start-btn').addEventListener('click', () => { beginPhase('work', workMinutes()); $('note').textContent = ''; });
+$('stop-btn').addEventListener('click', () => finishPhase(false));
+$('reset-btn').addEventListener('click', () => {
+  resetVersion++;
+  const sessionId = state.sessionId;
+  state.phase = 'idle'; state.startedAt = null; state.serverSaved = false;
+  state.durationMs = workMinutes() * 60000;
+  $('note').textContent = '';
+  stopRobotTimer(sessionId);
+  render();
+});
+$('f-work').addEventListener('change', () => { if (state.phase === 'idle') { state.durationMs = workMinutes() * 60000; render(); } });
+$('zen-btn').addEventListener('click', () => { document.body.classList.toggle('zen'); $('zen-btn').textContent = document.body.classList.contains('zen') ? 'Exit' : 'Zen'; });
+window.addEventListener('beforeunload', e => { if (state.phase === 'work' || pendingCommands) { e.preventDefault(); e.returnValue = ''; } });
+async function loadTaskOptions() {
+  try {
+    const tasks = await (await fetch('/api/tasks')).json();
+    for (const t of tasks) { const o = document.createElement('option'); o.value = t.id; o.textContent = `${t.subject}: ${t.title}`; $('f-task').appendChild(o); }
+    const subjects = [...new Set(tasks.map(t => t.subject).filter(Boolean))];
+    $('subject-list').innerHTML = subjects.map(s => `<option value="${esc(s)}">`).join('');
+  } catch (e) {}
+}
+async function loadTodayCount() {
+  try {
+    const sessions = await (await fetch('/api/focus-sessions')).json();
+    const today = new Date().toISOString().slice(0, 10);
+    $('today-count').textContent = sessions.filter(s => (s.started_at || '').slice(0, 10) === today).length;
+  } catch (e) {}
+}
+render(); loadTaskOptions(); loadTodayCount(); pollTimer();
+setInterval(render, 250);
+setInterval(pollTimer, 2000);

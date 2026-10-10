@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Changes preview · StudyBot{% endblock %}
+{% block head %}
+<style>
+.preview-intro{padding:24px 0 14px}.preview-intro h1{font-size:clamp(1.8rem,4vw,3rem)}
+.preview-grid{display:grid;grid-template-columns:minmax(340px, .9fr) minmax(450px,1.3fr);gap:26px;align-items:start;margin-bottom:60px}
+.preview-card{background:var(--paper-card);border:1px solid var(--line);border-radius:28px;padding:26px}
+.robot-case{width:min(100%,320px);aspect-ratio:1;margin:24px auto 14px;padding:12px;background:linear-gradient(140deg,#65666c,#212126 30%,#4b4c52 70%,#17171b);border-radius:50%;box-shadow:0 18px 38px #211b1430,inset 0 0 0 3px #9f9f9f}
+#robot-screen{display:block;width:100%;height:100%;border-radius:50%;background:#000;touch-action:none;cursor:pointer}
+.preview-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}.preview-actions .btn{font-size:13px}
+.preview-caption{font-size:13px;color:var(--ink-2);text-align:center;margin-top:18px}
+.robot-top{text-align:center;color:var(--ink-2);font-size:12px;margin:12px 0 -14px}
+.preview-frame{width:100%;height:900px;border:none;border-radius:16px;background:var(--paper)}
+.preview-badge{font-size:11px;letter-spacing:.13em;text-transform:uppercase;color:var(--blue);font-weight:700}
+.preview-meta{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:16px}
+@media(max-width:900px){.preview-grid{grid-template-columns:1fr}.preview-card{padding:18px}.preview-frame{height:950px}}
+</style>
+{% endblock %}
+{% block body %}
+<div class="wrap">
+  <div class="preview-intro"><div class="eyebrow">Local review</div><h1>A little more independent.</h1><p class="lede">Touch controls on StudyBot, a timer that stays in sync, and a clearer sign-in.</p></div>
+  <div class="preview-grid">
+    <section class="preview-card">
+      <div class="preview-meta"><strong>Robot screen</strong><span class="preview-badge">Interactive preview</span></div>
+      <div class="robot-top">SD-card edge · top ↓</div>
+      <div class="robot-case"><canvas width="466" height="466" id="robot-screen" role="img" aria-label="Robot screen preview. Swipe sideways for apps, down from the top for controls, or double tap the face for zap."></canvas></div>
+      <div class="preview-actions"><button class="btn btn-blue btn-sm" id="apps-preview">Open apps</button><button class="btn btn-ghost btn-sm" id="face-preview">Face</button><button class="btn btn-ghost btn-sm" id="boot-preview">BOOT button</button></div>
+      <p class="preview-caption">Swipe left or right: apps. Swipe down from the SD-card edge: controls. Double tap the face: zap.</p>
+      <p class="preview-caption" id="preview-status" aria-live="polite">Tap an app to open it. Use the back arrow to return.</p>
+      <p class="tiny muted">Screen simulation. Recording is simulated here; the updated firmware records to the robot’s SD card. The website timer below uses the local preview server.</p>
+      <div class="row" style="margin-top:22px"><a href="/planner" class="btn btn-ghost btn-sm">Open planner</a><a href="/login" class="btn btn-ghost btn-sm">Preview sign-in</a></div>
+    </section>
+    <section class="preview-card"><div class="preview-meta"><strong>Website focus timer</strong><a class="tiny" href="/focus" target="_blank">Open full page ↗</a></div><iframe class="preview-frame" src="/focus" title="StudyBot website focus timer"></iframe></section>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/js/robot-preview.js"></script>{% endblock %}

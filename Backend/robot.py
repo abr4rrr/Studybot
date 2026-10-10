@@ -29,7 +29,9 @@ import config
 
 
 def pending_count_to_mode(pending: int) -> str:
-    """0 -> relaxed, 1-2 -> sleepy, 3-4 -> angry, 5+ -> urgent.
+    """0 -> calm, 1-2 -> awake, 3-4 -> angry, 5+ -> urgent.
+    The existing 'relaxed' and 'sleepy' wire values stay compatible with
+    uploaded firmware; the face renderers define their current appearance.
     See the module docstring for why this is count-based, not date-based."""
     if pending <= 0:
         return "relaxed"
@@ -186,7 +188,7 @@ def desired_state() -> dict:
 
     ends_at = state.get("timer_ends_at")
     if ends_at is None:
-        timer = {"active": False}
+        timer = {"active": False, "session_id": state.get("timer_session_id")}
     else:
         remaining = ends_at - now
         if remaining <= 0:
@@ -196,7 +198,8 @@ def desired_state() -> dict:
             # must stay free of side effects, or two devices polling at once
             # would race each other. Whoever owns session completion clears
             # it explicitly via stop_device_timer().
-            timer = {"active": False, "just_finished": True}
+            timer = {"active": False, "just_finished": True,
+                     "session_id": state.get("timer_session_id")}
         else:
             timer = {
                 "active": True,
@@ -205,6 +208,8 @@ def desired_state() -> dict:
                 "remaining": int(math.ceil(remaining)),
                 "total": state.get("timer_total"),
                 "label": state.get("timer_label") or "FOCUS",
+                "session_id": state.get("timer_session_id"),
+                "ends_at": ends_at,
             }
 
     return {

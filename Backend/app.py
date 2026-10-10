@@ -39,7 +39,7 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 
-from flask import (Flask, jsonify, redirect, render_template, request,
+from flask import (Flask, abort, jsonify, redirect, render_template, request,
                    session, url_for)
 from werkzeug.utils import secure_filename
 
@@ -224,6 +224,13 @@ def page_focus():
     return render_template("focus.html", page="focus")
 
 
+@app.route("/robot-preview")
+def page_robot_preview():
+    if not config.DEMO_MODE:
+        abort(404)
+    return render_template("robot_preview.html", page="preview")
+
+
 @app.route("/planner")
 def page_planner():
     return render_template("planner.html", page="planner")
@@ -247,11 +254,6 @@ def page_lecture_sync():
 @app.route("/inside")
 def page_inside():
     return render_template("inside.html", page="inside")
-
-
-@app.route("/about")
-def page_about():
-    return render_template("about.html", page="about")
 
 
 @app.route("/api/tasks", methods=["GET"])
@@ -430,14 +432,17 @@ def api_robot_status():
     return jsonify(payload)
 
 
-@app.route("/api/robot/timer", methods=["POST"])
+@app.route("/api/robot/timer", methods=["GET", "POST"])
 def api_robot_timer():
-    """Mirrors a running focus session onto the robot's screen.
+    """Stores or reads the deadline shared by the browser and robot.
 
-    Returns 200 even when the robot is unreachable, with {"ok": false}.
-    The timer in the browser is the real one -- the robot is a secondary
-    display of it, so a missing robot is not an error condition and must
-    never interrupt a session that's already running."""
+    Success acknowledges durable server state. The robot consumes it on
+    its next outbound poll, without requiring a direct LAN connection.
+    """
+    if request.method == "GET":
+        state = robot.desired_state()
+        return jsonify(ok=True, timer=state["timer"],
+                       server_time=state["server_time"], device=db.device_seen())
     body = request.get_json(force=True, silent=True) or {}
     try:
         remaining = int(body.get("remaining"))
@@ -445,24 +450,34 @@ def api_robot_timer():
     except (TypeError, ValueError):
         return jsonify({"error": "remaining and total (seconds) are required numbers"}), 400
 
-    if remaining < 0 or total <= 0:
-        return jsonify({"error": "remaining must be >= 0 and total > 0"}), 400
+    if remaining < 0 or total <= 0 or remaining > total or total > 180 * 60:
+        return jsonify({"error": "use 0 <= remaining <= total, up to 180 minutes"}), 400
 
-    label = (body.get("label") or "FOCUS").strip()[:10] or "FOCUS"
-    db.set_device_timer(remaining, total, label)
-    return jsonify(robot.push_timer(remaining, total, label))
+    label = str(body.get("label") or "FOCUS").strip()[:10] or "FOCUS"
+    session_id = body.get("session_id")
+    if session_id is not None and (not isinstance(session_id, str) or not 1 <= len(session_id) <= 64):
+        return jsonify(error="invalid session_id"), 400
+    is_start = body.get("action", "start") == "start"
+    if not is_start and not session_id:
+        return jsonify(error="session_id is required for a correction"), 400
+    db.set_device_timer(remaining, total, label, session_id=session_id, is_start=is_start)
+    # Saving the cloud state is success even when direct LAN access is
+    # unavailable. The robot reads this state through its authenticated poll.
+    state = robot.desired_state()
+    return jsonify(ok=True, timer=state["timer"], server_time=state["server_time"])
 
 
 @app.route("/api/robot/timer/stop", methods=["POST"])
 def api_robot_timer_stop():
     """Ends the on-robot countdown and restores the eyes at whatever mode
     the current workload implies."""
-    db.stop_device_timer()
-    result = robot.stop_timer()
-    # Re-assert the eye mode: the robot keeps its last mode across a timer,
-    # but tasks may well have been ticked off during the session.
-    robot.sync_eyes_to_pending_count(db.pending_count())
-    return jsonify(result)
+    body = request.get_json(silent=True) or {}
+    session_id = body.get("session_id")
+    if session_id is not None and (not isinstance(session_id, str) or not 1 <= len(session_id) <= 64):
+        return jsonify(error="invalid session_id"), 400
+    db.stop_device_timer(session_id=session_id)
+    state = robot.desired_state()
+    return jsonify(ok=True, timer=state["timer"], server_time=state["server_time"])
 
 
 # ---------------------------------------------------------------------
@@ -484,6 +499,37 @@ def _device_authorised() -> bool:
     header = request.headers.get("Authorization", "")
     presented = header[7:] if header.startswith("Bearer ") else ""
     return hmac.compare_digest(presented, config.DEVICE_SECRET)
+
+
+@app.route("/api/device/timer/stop", methods=["POST"])
+def api_device_timer_stop():
+    if not _device_authorised():
+        return jsonify(error="unauthorised"), 401
+    body = request.get_json(silent=True) or {}
+    session_id = body.get("session_id")
+    if not isinstance(session_id, str) or not 1 <= len(session_id) <= 64:
+        return jsonify(error="session_id is required"), 400
+    db.stop_device_timer(session_id=session_id)
+    return jsonify(ok=True)
+
+
+@app.route("/api/device/planner", methods=["GET"])
+def api_device_planner():
+    if not _device_authorised():
+        return jsonify(error="unauthorised"), 401
+    items = [
+        {"id": t["id"], "kind": "reminder", "subject": t["subject"],
+         "title": t["title"], "date": t["due_date"],
+         "notes": t.get("submission_format") or ""}
+        for t in db.list_tasks(include_done=False)
+    ]
+    items.extend(
+        {"id": e["id"], "kind": "exam", "subject": e["subject"],
+         "title": e["title"], "date": e["exam_date"], "notes": e.get("notes") or ""}
+        for e in db.list_exams()
+    )
+    items.sort(key=lambda item: (item["date"] or "9999-12-31", item["kind"], item["id"]))
+    return jsonify(items=items)
 
 
 @app.route("/api/device/state", methods=["GET"])
@@ -791,10 +837,15 @@ def api_add_focus_session():
     if actual < 0 or planned <= 0:
         return jsonify({"error": "durations must be positive"}), 400
 
+    timer_session_id = body.get("timer_session_id")
+    if timer_session_id is not None and (not isinstance(timer_session_id, str) or not 1 <= len(timer_session_id) <= 64):
+        return jsonify(error="invalid timer_session_id"), 400
+
     session_id = db.insert_focus_session(
         started_at=body["started_at"],
         ended_at=body["ended_at"],
         planned_minutes=planned,
+        timer_session_id=timer_session_id,
         actual_seconds=actual,
         subject=(body.get("subject") or None),
         task_id=body.get("task_id"),

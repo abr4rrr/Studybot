@@ -241,6 +241,8 @@ _MIGRATIONS = (
     # When the device last polled /api/device/state. See device_seen() below
     # for why this replaced dialling the robot to ask if it was there.
     ("device_state", "device_last_seen", "REAL"),
+    ("device_state", "timer_session_id", "TEXT"),
+    ("focus_sessions", "timer_session_id", "TEXT"),
 )
 
 
@@ -252,6 +254,8 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
         ).fetchone()[0]
         if not exists:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS focus_timer_session "
+                 "ON focus_sessions(timer_session_id)")
     conn.commit()
 
 
@@ -1171,7 +1175,8 @@ TIMER_DRIFT_TOLERANCE_SECONDS = 2.0
 
 
 def set_device_timer(remaining_seconds: int, total_seconds: int,
-                     label: str = "FOCUS", db_path: Path = DB_PATH) -> int:
+                     label: str = "FOCUS", db_path: Path = DB_PATH,
+                     session_id: str = None, is_start: bool = True) -> int:
     """Points the robot's countdown at a deadline `remaining_seconds` away.
 
     TAKES REMAINING, NOT DURATION. The browser owns the real timer and
@@ -1190,8 +1195,23 @@ def set_device_timer(remaining_seconds: int, total_seconds: int,
     label = (label or "FOCUS")[:10]
 
     existing = row["timer_ends_at"]
+    if not is_start:
+        # A delayed correction must never resurrect a stopped session or
+        # overwrite a newer one. Match and update in the same SQL statement.
+        conn.execute(
+            "UPDATE device_state SET timer_ends_at = ? WHERE id = 1 "
+            "AND timer_session_id = ? AND timer_ends_at IS NOT NULL",
+            (new_ends_at, session_id),
+        )
+        conn.commit()
+        rev = _device_row(conn)["rev"]
+        conn.close()
+        return rev
+
+    session_id = session_id or str(uuid.uuid4())
     unchanged = (
         existing is not None
+        and row["timer_session_id"] == session_id
         and abs(existing - new_ends_at) <= TIMER_DRIFT_TOLERANCE_SECONDS
         and row["timer_total"] == int(total_seconds)
         and (row["timer_label"] or "FOCUS") == label
@@ -1205,15 +1225,24 @@ def set_device_timer(remaining_seconds: int, total_seconds: int,
         rev = row["rev"]
     else:
         rev = _bump(conn, timer_ends_at=new_ends_at,
-                    timer_total=int(total_seconds), timer_label=label)
+                    timer_total=int(total_seconds), timer_label=label,
+                    timer_session_id=session_id)
     conn.close()
     return rev
 
 
-def stop_device_timer(db_path: Path = DB_PATH) -> int:
+def stop_device_timer(db_path: Path = DB_PATH, session_id: str = None) -> int:
     """Clears the countdown and hands the screen back to the eyes."""
     conn = get_connection(db_path)
-    rev = _bump(conn, timer_ends_at=None, timer_total=None, timer_label=None)
+    _device_row(conn)
+    conn.execute(
+        "UPDATE device_state SET timer_ends_at = NULL, timer_total = NULL, "
+        "timer_label = NULL, rev = rev + 1, updated_at = ? WHERE id = 1"
+        + (" AND timer_session_id = ?" if session_id else ""),
+        [datetime.now(timezone.utc).isoformat()] + ([session_id] if session_id else []),
+    )
+    conn.commit()
+    rev = _device_row(conn)["rev"]
     conn.close()
     return rev
 
@@ -1234,7 +1263,8 @@ def bump_device_rev(db_path: Path = DB_PATH) -> int:
 
 def insert_focus_session(started_at: str, ended_at: str, planned_minutes: int,
                          actual_seconds: int, subject: str = None, task_id: int = None,
-                         completed: bool = True, db_path: Path = DB_PATH) -> int:
+                         completed: bool = True, db_path: Path = DB_PATH,
+                         timer_session_id: str = None) -> int:
     """Logs one finished work block. Called when a Pomodoro ends -- either
     because it ran out (completed=True) or because it was stopped early
     (completed=False). See the schema comment for why both the planned and
@@ -1243,13 +1273,16 @@ def insert_focus_session(started_at: str, ended_at: str, planned_minutes: int,
     now = datetime.now(timezone.utc).isoformat()
     cur = conn.execute(
         """INSERT INTO focus_sessions
-           (started_at, ended_at, planned_minutes, actual_seconds, subject, task_id, completed, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+           (started_at, ended_at, planned_minutes, actual_seconds, subject, task_id, completed, created_at, timer_session_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(timer_session_id) DO NOTHING""",
         (started_at, ended_at, planned_minutes, actual_seconds, subject, task_id,
-         1 if completed else 0, now),
+         1 if completed else 0, now, timer_session_id),
     )
     conn.commit()
-    session_id = cur.lastrowid
+    session_id = (conn.execute("SELECT id FROM focus_sessions WHERE timer_session_id = ?",
+                              (timer_session_id,)).fetchone()[0]
+                  if timer_session_id else cur.lastrowid)
     conn.close()
     return session_id
 
@@ -1313,6 +1346,7 @@ def insert_exam(subject: str, title: str, exam_date: str, notes: str = None,
     )
     conn.commit()
     exam_id = cur.lastrowid
+    _bump(conn)
     conn.close()
     return exam_id
 
@@ -1334,6 +1368,8 @@ def list_exams(upcoming_only: bool = False, db_path: Path = DB_PATH) -> list:
 def delete_exam(exam_id: int, db_path: Path = DB_PATH) -> bool:
     conn = get_connection(db_path)
     cur = conn.execute("DELETE FROM exams WHERE id = ?", (exam_id,))
+    if cur.rowcount:
+        _bump(conn)
     conn.commit()
     conn.close()
     return cur.rowcount > 0
