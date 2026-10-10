@@ -16,8 +16,9 @@ def font(size, weight):
 data, glyph_sets = [], []
 for name, face, letters in [('timerDigits', font(120, 100), '0123456789:'),
                             ('timerLabels', font(18, 400), ''.join(chr(c) for c in range(32, 127))),
-                            ('appHeading', font(32, 500), 'Apps'),
-                            ('appNames', font(26, 400), 'Record classRemindersOffline timer')]:
+                            ('appHeading', font(32, 500), 'AppsRecord classRemindersOffline timerExamControls'),
+                            ('appNames', font(26, 400), ''.join(chr(c) for c in range(32, 127))),
+                            ('appBody', font(22, 400), ''.join(chr(c) for c in range(32, 127)))]:
     glyphs = []
     for letter in sorted(set(letters)):
         x1, y1, x2, y2 = face.getbbox(letter, anchor='ls')
@@ -29,10 +30,10 @@ for name, face, letters in [('timerDigits', font(120, 100), '0123456789:'),
     glyph_sets.append((name, glyphs))
 
 ring = []
-for y in range(20, 329):
-    for x in range(79, 388):
+for y in range(36, 313):
+    for x in range(95, 372):
         dx, dy = x + .5 - 233, y + .5 - 174
-        alpha = round(255 * max(0, min(1, 3.5 - abs(math.hypot(dx, dy) - 148))))
+        alpha = round(255 * max(0, min(1, 3.5 - abs(math.hypot(dx, dy) - 132))))
         if alpha:
             angle = (math.atan2(dy, dx) + math.pi / 2) % (2 * math.pi)
             ring.append((y * 466 + x, round(angle / (2 * math.pi) * 65535), alpha))

@@ -159,6 +159,8 @@ void drawTimerScreen(float remainingF = -1.0f);
 void refreshFace();
 void scheduleNextBlink();
 void drawControlCenter(bool syncFlash);
+void timerText(const char *text, int centerX, int baseline, const TimerGlyph *glyphs,
+               size_t count, uint16_t color, int maxWidth, bool centered);
 
 bool applyEyeMode(const String &value);
 void applyTimerState(long remaining, long total, const String &label);
@@ -192,7 +194,11 @@ uint16_t colorForMode(EyeMode m) {
 
 bool inControlCenter = false;
 uint8_t brightnessLevel = 2;
-const uint8_t BRIGHTNESS_LEVELS[3] = {60, 140, 220};
+uint8_t brightnessPercent = 100;
+bool wifiEnabled = true;
+bool brightnessDragging = false;
+bool controlSyncPending = false, controlSyncFailed = false;
+unsigned long controlSyncRequestedAt = 0;
 uint8_t soundLevel = 2;
 bool isSynced = false;
 TaskHandle_t syncTaskHandle = nullptr;
@@ -785,6 +791,8 @@ void handleStatus() {
   json += "\"free_heap\":" + String(ESP.getFreeHeap()) + ",";
   json += "\"min_free_heap\":" + String(ESP.getMinFreeHeap()) + ",";
   json += "\"brightness_level\":" + String(brightnessLevel) + ",";
+  json += "\"brightness_percent\":" + String(brightnessPercent) + ",";
+  json += "\"wifi_enabled\":" + String(wifiEnabled ? "true" : "false") + ",";
   json += "\"sound_level\":" + String(soundLevel) + ",";
   json += "\"synced\":" + String(isSynced ? "true" : "false") + ",";
   json += "\"planner_loaded\":" + String(plannerEverLoaded ? "true" : "false") + ",";
@@ -1261,205 +1269,122 @@ int16_t lerp(int16_t a, int16_t b, float t) {
   return a + (int16_t)((b - a) * t);
 }
 
-#define PILL_Y1 75
-#define PILL_Y2 391
-#define PILL1_X1 75
-#define PILL1_X2 169
-#define PILL2_X1 183
-#define PILL2_X2 277
-#define ICON_X1 291
-#define ICON_X2 391
-#define ICON_TILE_RADIUS 22
-#define ICON1_Y1 75
-#define ICON1_Y2 167
-#define ICON2_Y1 187
-#define ICON2_Y2 279
-#define ICON3_Y1 299
-#define ICON3_Y2 391
-
 bool hitTest(int16_t x, int16_t y, int16_t x1, int16_t y1, int16_t x2, int16_t y2) {
   return x >= x1 && x <= x2 && y >= y1 && y <= y2;
 }
 
-void cycleBrightness() {
-  brightnessLevel = (brightnessLevel + 1) % 3;
-  gfx->setBrightness(BRIGHTNESS_LEVELS[brightnessLevel]);
+void setBrightnessFromTouch(int16_t x) {
+  uint8_t percent = 10 + (constrain((int)x, 107, 359) - 107) * 90 / 252;
+  if (percent == brightnessPercent)
+    return;
+  brightnessPercent = percent;
+  brightnessLevel = percent < 34 ? 0 : percent < 67 ? 1 : 2;
+  gfx->setBrightness((brightnessPercent * 220 + 50) / 100);
+  drawControlCenter(false);
 }
-
-void cycleSound() { soundLevel = (soundLevel + 1) % 3; }
 
 void toggleWiFiButton() {
-  if (WiFi.status() == WL_CONNECTED) {
-    WiFi.disconnect(true);
+  wifiEnabled = !wifiEnabled;
+  WiFi.setAutoReconnect(false);
+  controlSyncPending = false;
+  controlSyncFailed = false;
+  if (!wifiEnabled) {
+    if (mdnsStarted) {
+      MDNS.end();
+      mdnsStarted = false;
+    }
+    if (setupApActive) {
+      WiFi.softAPdisconnect(true);
+      setupApActive = false;
+    }
+    WiFi.disconnect(true, false);
+    isSynced = false;
   } else {
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    lastWifiCheckAt = millis();
+    WiFi.mode(WIFI_STA);
+    WiFi.begin(storedSsid().c_str(), storedPass().c_str());
   }
 }
 
-void fillArcBand(int16_t cx, int16_t cy, int16_t rOuter, int16_t rInner, float startDeg,
-                 float endDeg, uint16_t color) {
-  const int steps = 8;
-  float startRad = startDeg * DEG_TO_RAD;
-  float endRad = endDeg * DEG_TO_RAD;
-  float stepRad = (endRad - startRad) / steps;
-  for (int i = 0; i < steps; i++) {
-    float a0 = startRad + stepRad * i;
-    float a1 = startRad + stepRad * (i + 1);
-    int16_t xo0 = cx + (int16_t)(rOuter * cos(a0)), yo0 = cy + (int16_t)(rOuter * sin(a0));
-    int16_t xo1 = cx + (int16_t)(rOuter * cos(a1)), yo1 = cy + (int16_t)(rOuter * sin(a1));
-    int16_t xi0 = cx + (int16_t)(rInner * cos(a0)), yi0 = cy + (int16_t)(rInner * sin(a0));
-    int16_t xi1 = cx + (int16_t)(rInner * cos(a1)), yi1 = cy + (int16_t)(rInner * sin(a1));
-    canvas->fillTriangle(xo0, yo0, xo1, yo1, xi0, yi0, color);
-    canvas->fillTriangle(xo1, yo1, xi0, yi0, xi1, yi1, color);
+void controlArc(float cx, float cy, float radius, float start, float end, uint16_t color) {
+  for (int i = 0; i < 32; i++) {
+    float a = (start + (end - start) * i / 32) * DEG_TO_RAD;
+    float b = (start + (end - start) * (i + 1) / 32) * DEG_TO_RAD;
+    timerLine(cx + radius * cosf(a), cy + radius * sinf(a),
+              cx + radius * cosf(b), cy + radius * sinf(b), 1.8f, color);
   }
 }
 
-void drawArcArrowhead(int16_t cx, int16_t cy, int16_t r, float angleDeg, float sizePx,
-                      uint16_t color) {
-  float a = angleDeg * DEG_TO_RAD;
-  float px = cx + r * cos(a), py = cy + r * sin(a);
-  float tx = -sin(a), ty = cos(a);
-  float nx = cos(a), ny = sin(a);
-  int16_t tipX = (int16_t)(px + tx * sizePx), tipY = (int16_t)(py + ty * sizePx);
-  int16_t b1x = (int16_t)(px + nx * sizePx * 0.65f), b1y = (int16_t)(py + ny * sizePx * 0.65f);
-  int16_t b2x = (int16_t)(px - nx * sizePx * 0.65f), b2y = (int16_t)(py - ny * sizePx * 0.65f);
-  canvas->fillTriangle(tipX, tipY, b1x, b1y, b2x, b2y, color);
-}
-
-void drawSunIcon(int16_t cx, int16_t cy, uint16_t color) {
-  canvas->fillCircle(cx, cy, 11, color);
-  for (int i = 0; i < 8; i++) {
-    float angleDeg = i * 45.0f;
-    float a = angleDeg * DEG_TO_RAD;
-    float pa = a + PI / 2.0f;
-    int16_t tipX = cx + (int16_t)(19 * cos(a)), tipY = cy + (int16_t)(19 * sin(a));
-    int16_t baseX = cx + (int16_t)(13 * cos(a)), baseY = cy + (int16_t)(13 * sin(a));
-    int16_t b1x = baseX + (int16_t)(1.4f * cos(pa)), b1y = baseY + (int16_t)(1.4f * sin(pa));
-    int16_t b2x = baseX - (int16_t)(1.4f * cos(pa)), b2y = baseY - (int16_t)(1.4f * sin(pa));
-    canvas->fillTriangle(tipX, tipY, b1x, b1y, b2x, b2y, color);
-  }
-}
-
-void drawSpeakerIcon(int16_t cx, int16_t cy, uint8_t level, uint16_t color) {
-  canvas->fillRect(cx - 16, cy - 6, 8, 12, color);
-  canvas->fillTriangle(cx - 8, cy - 6, cx - 8, cy + 6, cx + 6, cy - 15, color);
-  canvas->fillTriangle(cx - 8, cy + 6, cx + 6, cy - 15, cx + 6, cy + 15, color);
-  if (level >= 1)
-    fillArcBand(cx + 2, cy, 15, 12, -35, 35, color);
-  if (level >= 2)
-    fillArcBand(cx + 2, cy, 23, 20, -40, 40, color);
-}
-
-void drawWifiIcon(int16_t cx, int16_t cy, uint16_t color) {
-  int16_t dotY = cy + 10;
-  canvas->fillCircle(cx, dotY, 4, color);
-  fillArcBand(cx, dotY, 15, 10, 180, 360, color);
-  fillArcBand(cx, dotY, 25, 20, 180, 360, color);
-}
-
-void drawSyncIcon(int16_t cx, int16_t cy, uint16_t color) {
-  const int16_t r = 20;
-  const int16_t thickness = 5;
-  fillArcBand(cx, cy, r, r - thickness, -55, 150, color);
-  drawArcArrowhead(cx, cy, r - thickness / 2, 150, 8, color);
-  fillArcBand(cx, cy, r, r - thickness, 125, 330, color);
-  drawArcArrowhead(cx, cy, r - thickness / 2, 330, 8, color);
-}
-
-void drawCrossIcon(int16_t cx, int16_t cy, uint16_t color) {
-  const int16_t armLen = 16;
-  const int16_t halfThickness = 2;
-  for (int16_t t = -halfThickness; t <= halfThickness; t++) {
-    canvas->drawLine(cx - armLen + t, cy - armLen, cx + armLen + t, cy + armLen, color);
-    canvas->drawLine(cx - armLen + t, cy + armLen, cx + armLen + t, cy - armLen, color);
-  }
-}
-
-void drawLevelPill(int16_t x1, int16_t y1, int16_t x2, int16_t y2, float level,
-                   void (*drawIcon)(int16_t, int16_t, uint16_t), uint16_t iconColor) {
-  if (level < 0)
-    level = 0;
-  if (level > 1)
-    level = 1;
-  int16_t w = x2 - x1, h = y2 - y1;
-  int16_t radius = w / 2;
-
-  canvas->fillRoundRect(x1, y1, w, h, radius, RGB565(90, 115, 112));
-  int16_t fillH = (int16_t)(h * level);
-  if (fillH > 0) {
-    canvas->fillRoundRect(x1, y2 - fillH, w, fillH, radius, RGB565(230, 245, 240));
-  }
-  drawIcon(x1 + w / 2, y2 - 42, iconColor);
-}
-
-void drawSpeakerIconWrap(int16_t cx, int16_t cy, uint16_t color) {
-  drawSpeakerIcon(cx, cy, soundLevel, color);
-}
-
-void drawIconTile(int16_t x1, int16_t y1, int16_t x2, int16_t y2, uint16_t bgColor,
-                  void (*drawIcon)(int16_t, int16_t, uint16_t), uint16_t iconColor) {
-  canvas->fillRoundRect(x1, y1, x2 - x1, y2 - y1, ICON_TILE_RADIUS, bgColor);
-  drawIcon((x1 + x2) / 2, (y1 + y2) / 2, iconColor);
+void controlArrow(float cx, float cy, float radius, float angle, uint16_t color) {
+  float a = angle * DEG_TO_RAD;
+  float x = cx + radius * cosf(a), y = cy + radius * sinf(a);
+  for (int side = -1; side <= 1; side += 2)
+    timerLine(x, y, x + 8 * sinf(a) + side * 6 * cosf(a),
+              y - 8 * cosf(a) + side * 6 * sinf(a), 1.8f, color);
 }
 
 void drawControlCenter(bool syncFlash) {
-  canvas->fillScreen(BG_COLOR);
-
-  float brightnessLevelFrac = (brightnessLevel + 1) / 3.0f;
-  drawLevelPill(PILL1_X1, PILL_Y1, PILL1_X2, PILL_Y2, brightnessLevelFrac, drawSunIcon,
-                RGB565(255, 200, 60));
-
-  float soundLevelFrac = (soundLevel + 1) / 3.0f;
-  drawLevelPill(PILL2_X1, PILL_Y1, PILL2_X2, PILL_Y2, soundLevelFrac, drawSpeakerIconWrap,
-                RGB565(120, 200, 240));
-
-  bool wifiOn = WiFi.status() == WL_CONNECTED;
-  drawIconTile(ICON_X1, ICON1_Y1, ICON_X2, ICON1_Y2,
-               wifiOn ? RGB565(70, 140, 230) : RGB565(110, 110, 110), drawWifiIcon, RGB565_WHITE);
-
-  uint16_t syncBg = syncFlash  ? RGB565(245, 245, 245)
-                    : isSynced ? RGB565(40, 200, 100)
-                               : RGB565(225, 70, 70);
-  drawIconTile(ICON_X1, ICON2_Y1, ICON_X2, ICON2_Y2, syncBg, drawSyncIcon, RGB565_WHITE);
-
-  drawIconTile(ICON_X1, ICON3_Y1, ICON_X2, ICON3_Y2, RGB565(75, 78, 85), drawCrossIcon,
-               RGB565_WHITE);
-
+  bool connected = wifiEnabled && WiFi.status() == WL_CONNECTED;
+  const char *wifiStatus = !wifiEnabled ? "WiFi disconnected" : connected ? "WiFi connected" : "WiFi connecting...";
+  appHeader("Controls", wifiStatus);
+  uint16_t wifiColor = wifiEnabled ? RGB565(96, 174, 255) : TIMER_DIM_COLOR;
+  uint16_t syncColor = connected ? RGB565(103, 218, 155) : TIMER_DIM_COLOR;
+  canvas->fillRoundRect(86, 142, 136, 136, 26, wifiEnabled ? RGB565(16, 31, 48) : RGB565(29, 29, 32));
+  canvas->fillRoundRect(244, 142, 136, 136, 26, connected ? RGB565(17, 36, 27) : RGB565(29, 29, 32));
+  timerCircle(154, 202, 3, wifiColor);
+  controlArc(154, 202, 15, 220, 320, wifiColor);
+  controlArc(154, 202, 27, 220, 320, wifiColor);
+  controlArc(312, 192, 20, -45, 120, syncColor);
+  controlArc(312, 192, 20, 135, 300, syncColor);
+  controlArrow(312, 192, 20, 120, syncColor);
+  controlArrow(312, 192, 20, 300, syncColor);
+  timerText("WiFi", 154, 238, appBody, sizeof(appBody) / sizeof(TimerGlyph), RGB565_WHITE, 110, true);
+  timerText("Sync", 312, 238, appBody, sizeof(appBody) / sizeof(TimerGlyph), RGB565_WHITE, 110, true);
+  const char *wifiLabel = !wifiEnabled ? "Off" : connected ? "On" : "Connecting";
+  const char *syncLabel = !connected ? "Offline" : (syncFlash || controlSyncPending) ? "Syncing..." : controlSyncFailed ? "Try again" : isSynced ? "Synced" : "Refresh";
+  timerText(wifiLabel, 154, 262, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), wifiColor, 112, true);
+  timerText(syncLabel, 312, 262, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), syncColor, 112, true);
+  canvas->fillRoundRect(86, 303, 294, 94, 26, RGB565(29, 29, 32));
+  timerText("Brightness", 107, 333, appBody, sizeof(appBody) / sizeof(TimerGlyph), RGB565_WHITE, 186, false);
+  String percent = String(brightnessPercent) + "%";
+  timerText(percent.c_str(), 337, 332, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR, 50, true);
+  float thumbX = 107 + (brightnessPercent - 10) * 252 / 90.0f;
+  timerLine(107, 365, 359, 365, 5, RGB565(60, 60, 64));
+  timerLine(107, 365, thumbX, 365, 5, RGB565(230, 230, 235));
+  timerCircle(thumbX, 365, 12, RGB565_WHITE);
   flushFrame();
 }
 
 void triggerSync() {
+  if (!wifiEnabled || WiFi.status() != WL_CONNECTED) {
+    drawControlCenter(false);
+    return;
+  }
+  controlSyncRequestedAt = millis();
+  controlSyncPending = true;
+  controlSyncFailed = false;
   if (syncTaskHandle)
     xTaskNotifyGive(syncTaskHandle);
   drawControlCenter(true);
-  delay(150);
-  drawControlCenter(false);
 }
 
 void closeControlCenter() {
   inControlCenter = false;
+  brightnessDragging = false;
   drawCurrentApp();
   scheduleNextBlink();
 }
 
 void handleControlCenterTap(int16_t x, int16_t y) {
-  if (hitTest(x, y, PILL1_X1, PILL_Y1, PILL1_X2, PILL_Y2)) {
-    cycleBrightness();
-    drawControlCenter(false);
-  } else if (hitTest(x, y, PILL2_X1, PILL_Y1, PILL2_X2, PILL_Y2)) {
-    cycleSound();
-    drawControlCenter(false);
-  } else if (hitTest(x, y, ICON_X1, ICON1_Y1, ICON_X2, ICON1_Y2)) {
+  if (hitTest(x, y, 60, 28, 118, 91))
+    closeControlCenter();
+  else if (hitTest(x, y, 86, 142, 222, 278)) {
     toggleWiFiButton();
     drawControlCenter(false);
-  } else if (hitTest(x, y, ICON_X1, ICON2_Y1, ICON_X2, ICON2_Y2)) {
+  } else if (hitTest(x, y, 244, 142, 380, 278))
     triggerSync();
-  } else if (hitTest(x, y, ICON_X1, ICON3_Y1, ICON_X2, ICON3_Y2)) {
-    closeControlCenter();
-  } else {
-
-    closeControlCenter();
-  }
+  else if (hitTest(x, y, 86, 345, 380, 390))
+    setBrightnessFromTouch(x);
 }
 
 void toggleControlCenter() {
@@ -1658,7 +1583,7 @@ const TimerGlyph *timerGlyph(char c, const TimerGlyph *glyphs, size_t count) {
   return nullptr;
 }
 void timerText(const char *text, int centerX, int baseline, const TimerGlyph *glyphs,
-               size_t count, uint16_t color, int maxWidth = 268, bool centered = true) {
+               size_t count, uint16_t color, int maxWidth = 236, bool centered = true) {
   int width = 0;
   for (const char *p = text; *p; p++) {
     const TimerGlyph *glyph = timerGlyph(*p, glyphs, count);
@@ -1703,22 +1628,22 @@ void drawTimerScreen(float remainingF) {
   }
   if (fraction > 0 && fraction < 1) {
     float angle = -PI / 2 + 2 * PI * fraction;
-    timerCircle(233, 26, 3, TIMER_ARC_COLOR);
-    timerCircle(233 + 148 * cosf(angle), 174 + 148 * sinf(angle), 3, TIMER_ARC_COLOR);
+    timerCircle(233, 42, 3, TIMER_ARC_COLOR);
+    timerCircle(233 + 132 * cosf(angle), 174 + 132 * sinf(angle), 3, TIMER_ARC_COLOR);
   }
   char clock[12];
   snprintf(clock, sizeof(clock), "%02ld:%02ld", remaining / 60, remaining % 60);
   timerText(clock, 233, 210, timerDigits, sizeof(timerDigits) / sizeof(TimerGlyph), TIMER_TEXT_COLOR);
   const char *label = timerPaused ? "PAUSED" : timerIsLocal ? "OFFLINE" : timerLabel.c_str();
   timerText(label, 233, 247, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR);
-  timerCircle(133, 377, 44, RGB565(55, 55, 58));
-  timerCircle(133, 377, 41, RGB565(40, 40, 42));
-  timerCircle(333, 377, 44, RGB565(74, 51, 15));
-  timerCircle(333, 377, 41, RGB565(38, 28, 12));
-  timerText(timerIsLocal ? "Cancel" : "Stop", 133, 383, timerLabels,
-            sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_TEXT_COLOR);
-  timerText(timerIsLocal ? (timerPaused ? "Resume" : "Pause") : "Reset", 333, 383,
-            timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_ARC_COLOR);
+  timerCircle(133, 369, 50, RGB565(55, 55, 58));
+  timerCircle(133, 369, 47, RGB565(40, 40, 42));
+  timerCircle(333, 369, 50, RGB565(74, 51, 15));
+  timerCircle(333, 369, 47, RGB565(38, 28, 12));
+  timerText(timerIsLocal ? "Cancel" : "Stop", 133, 377, appBody,
+            sizeof(appBody) / sizeof(TimerGlyph), TIMER_TEXT_COLOR, 90);
+  timerText(timerIsLocal ? (timerPaused ? "Resume" : "Pause") : "Reset", 333, 377,
+            appBody, sizeof(appBody) / sizeof(TimerGlyph), TIMER_ARC_COLOR, 90);
   flushFrame();
   canvas->setTextSize(1);
 }
@@ -1934,7 +1859,7 @@ void loadPlannerJson(const String &body, bool save) {
   if (changed && (uiPage == UI_PLANNER || uiPage == UI_DETAIL))
     drawCurrentApp();
 }
-void deviceExtrasTick() {
+void deviceExtrasTick(bool forcePlannerRefresh) {
 
   static WiFiClientSecure client;
   static bool configured = false;
@@ -1965,7 +1890,7 @@ void deviceExtrasTick() {
       extra.end();
     }
   }
-  if (lastPlannerFetchMs && millis() - lastPlannerFetchMs < 30000)
+  if (!forcePlannerRefresh && lastPlannerFetchMs && millis() - lastPlannerFetchMs < 30000)
     return;
   lastPlannerFetchMs = millis();
   String url = String(SYNC_BASE_URL) + "/api/device/planner";
@@ -2245,7 +2170,7 @@ void syncTask(void *param) {
       continue;
     }
 
-    deviceExtrasTick();
+    deviceExtrasTick(manualRefresh);
     String url = String(SYNC_BASE_URL) + "/api/device/state";
     bool fullRefresh = manualRefresh || (pollCount % SYNC_FULL_REFRESH_EVERY == 0);
     manualRefresh = false;
@@ -2351,6 +2276,25 @@ void syncTask(void *param) {
   }
 }
 
+void controlPanelTick() {
+  static int lastWifiState = -1;
+  int wifiState = !wifiEnabled ? 0 : WiFi.status() == WL_CONNECTED ? 2 : 1;
+  bool changed = lastWifiState != wifiState;
+  lastWifiState = wifiState;
+  if (controlSyncPending) {
+    if (isSynced && int32_t(syncLastOkMs - controlSyncRequestedAt) >= 0) {
+      controlSyncPending = false;
+      changed = true;
+    } else if (millis() - controlSyncRequestedAt >= 15000) {
+      controlSyncPending = false;
+      controlSyncFailed = true;
+      changed = true;
+    }
+  }
+  if (changed && inControlCenter)
+    drawControlCenter(false);
+}
+
 void syncApplyTick() {
   bool connected = WiFi.status() == WL_CONNECTED;
   bool deviceSynced = connected && syncEverSucceeded && millis() - syncLastOkMs < 20000;
@@ -2423,27 +2367,85 @@ String screenText(const String &value) {
   }
   return out;
 }
-void appText(const String &value, int x, int y, int size, uint16_t color, int maxChars = 0) {
+int uiTextWidth(const String &text, const TimerGlyph *glyphs, size_t count) {
+  int width = 0;
+  for (unsigned int i = 0; i < text.length(); i++) {
+    const TimerGlyph *glyph = timerGlyph(text[i], glyphs, count);
+    if (glyph)
+      width += glyph->advance;
+  }
+  return width;
+}
+String uiTruncate(const String &value, const TimerGlyph *glyphs, size_t count, int width) {
   String text = screenText(value);
-  if (maxChars && text.length() > (unsigned)maxChars)
-    text = text.substring(0, maxChars - 2) + "..";
-  canvas->setTextWrap(false);
-  canvas->setTextColor(color);
-  canvas->setTextSize(size);
-  canvas->setCursor(x, y);
-  canvas->print(text);
+  if (uiTextWidth(text, glyphs, count) <= width)
+    return text;
+  while (text.length() && uiTextWidth(text + "...", glyphs, count) > width)
+    text.remove(text.length() - 1);
+  text.trim();
+  return text + "...";
+}
+std::vector<String> uiWrap(const String &value, int width = 286) {
+  std::vector<String> lines;
+  String text = screenText(value);
+  while (text.length()) {
+    int cut = 0, lastSpace = -1, measured = 0;
+    while (cut < (int)text.length()) {
+      const TimerGlyph *glyph = timerGlyph(text[cut], appBody, sizeof(appBody) / sizeof(TimerGlyph));
+      int advance = glyph ? glyph->advance : 0;
+      if (cut && measured + advance > width)
+        break;
+      measured += advance;
+      if (text[cut] == ' ')
+        lastSpace = cut;
+      cut++;
+    }
+    if (cut < (int)text.length() && lastSpace > 0)
+      cut = lastSpace;
+    String part = text.substring(0, cut);
+    part.trim();
+    lines.push_back(part);
+    text = text.substring(cut);
+    text.trim();
+  }
+  return lines;
+}
+String uiDate(const String &date) {
+  const char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+  int month = date.substring(5, 7).toInt();
+  if (date.length() == 10 && date[4] == '-' && date[7] == '-' && month >= 1 && month <= 12)
+    return String(date.substring(8, 10).toInt()) + " " + months[month - 1] + " " + date.substring(0, 4);
+  return date.length() ? screenText(date) : "No date";
 }
 void appHeader(const char *title, const char *subtitle) {
   canvas->fillScreen(BG_COLOR);
-  canvas->drawLine(99, 65, 115, 50, RGB565_WHITE);
-  canvas->drawLine(99, 65, 115, 80, RGB565_WHITE);
-  drawCenteredText(title, 40, 3, RGB565_WHITE);
-  drawCenteredText(subtitle, 82, 2, TIMER_DIM_COLOR);
+  timerLine(113, 59, 101, 70, 1.4f, TIMER_DIM_COLOR);
+  timerLine(101, 70, 113, 81, 1.4f, TIMER_DIM_COLOR);
+  timerText(title, 233, 79, appHeading, sizeof(appHeading) / sizeof(TimerGlyph), RGB565_WHITE, 250);
+  timerText(subtitle, 233, 110, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR, 268);
 }
-void appButton(int x, int y, int w, const char *label, uint16_t color) {
-  canvas->fillRoundRect(x, y, w, 48, 20, color);
-  int len = strlen(label) * 12;
-  appText(label, x + (w - len) / 2, y + 16, 2, RGB565_WHITE);
+void uiPill(int x, int y, int w, int h, uint16_t color) {
+  canvas->fillRect(x + h / 2, y, w - h, h, color);
+  timerCircle(x + h / 2, y + h / 2, h / 2, color);
+  timerCircle(x + w - h / 2, y + h / 2, h / 2, color);
+}
+void appButton(int x, int y, int w, const char *label, uint16_t color, uint16_t textColor) {
+  uiPill(x, y, w, 60, color);
+  timerText(label, x + w / 2, y + 38, appBody, sizeof(appBody) / sizeof(TimerGlyph), textColor, w - 24);
+}
+void appPager(int page, int pages) {
+  if (pages <= 1)
+    return;
+  timerCircle(133, 405, 24, RGB565(29, 29, 32));
+  timerCircle(333, 405, 24, RGB565(29, 29, 32));
+  uint16_t left = page > 0 ? RGB565_WHITE : RGB565(82, 82, 87);
+  uint16_t right = page < pages - 1 ? RGB565_WHITE : RGB565(82, 82, 87);
+  timerLine(136, 397, 128, 405, 1.4f, left);
+  timerLine(128, 405, 136, 413, 1.4f, left);
+  timerLine(330, 397, 338, 405, 1.4f, right);
+  timerLine(338, 405, 330, 413, 1.4f, right);
+  String label = String(page + 1) + " / " + String(pages);
+  timerText(label.c_str(), 233, 412, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR);
 }
 void finishAppFrame() {
   flushFrame();
@@ -2491,41 +2493,40 @@ void drawAppsScreen() {
   finishAppFrame();
 }
 void drawRecordApp() {
-  appHeader("Record class", "BOOT is a shortcut");
-  uint16_t red = RGB565(238, 74, 99);
-  canvas->fillCircle(233, 166, 42, red);
-  if (isRecording)
-    canvas->fillRoundRect(217, 150, 32, 32, 4, RGB565_WHITE);
-  else
-    canvas->fillCircle(233, 166, 14, RGB565_WHITE);
+  appHeader("Record class", "BOOT shortcut");
   long seconds = isRecording ? (millis() - recordingStartMs) / 1000 : 0;
   char clock[16];
   snprintf(clock, sizeof(clock), "%02ld:%02ld", seconds / 60, seconds % 60);
-  drawCenteredText(clock, 225, 5, RGB565_WHITE);
-  drawCenteredText(isRecording ? "Recording to SD" : "Ready to record", 279, 2, TIMER_DIM_COLOR);
-  appButton(119, 326, 228, isRecording ? "Stop recording" : "Record", red);
-  drawCenteredText(recordAppError ? "Check mic / SD card" : "Tap to start or stop", 400, 2,
-                   TIMER_DIM_COLOR);
+  timerText(clock, 233, 245, timerDigits, sizeof(timerDigits) / sizeof(TimerGlyph), RGB565_WHITE, 250);
+  if (isRecording) {
+    timerCircle(179, 276, 5, RGB565(238, 74, 99));
+    timerText("Recording", 245, 282, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR);
+  } else
+    timerText("Ready to record", 233, 282, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR);
+  appButton(123, 326, 220, isRecording ? "Stop recording" : "Record", RGB565(54, 21, 29), RGB565(250, 111, 133));
+  if (recordAppError)
+    timerText("Check mic / SD card", 233, 426, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), RGB565(250, 111, 133));
   finishAppFrame();
 }
 void drawLocalTimerSetup() {
-  appHeader("Offline timer", "No WiFi needed");
+  appHeader("Offline timer", "Works offline");
   char clock[12];
   snprintf(clock, sizeof(clock), "%02d:00", localTimerMinutes);
-  drawCenteredText(clock, 161, 7, RGB565_WHITE);
-  appButton(102, 247, 100, "-1", RGB565(51, 54, 63));
-  appButton(264, 247, 100, "+1", RGB565(51, 54, 63));
+  timerText(clock, 233, 220, timerDigits, sizeof(timerDigits) / sizeof(TimerGlyph), RGB565_WHITE);
+  timerCircle(143, 280, 28, RGB565(29, 29, 32));
+  timerCircle(323, 280, 28, RGB565(29, 29, 32));
+  timerLine(135, 280, 151, 280, 1.4f, RGB565_WHITE);
+  timerLine(315, 280, 331, 280, 1.4f, RGB565_WHITE);
+  timerLine(323, 272, 323, 288, 1.4f, RGB565_WHITE);
+  timerText("minutes", 233, 286, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR);
   bool webRunning = timerActive && !timerIsLocal;
-  appButton(131, 326, 204, webRunning ? "Web running" : "Start",
-            webRunning ? RGB565(65, 67, 74) : RGB565(216, 133, 23));
-  drawCenteredText(webRunning ? "Stop website timer first" : "1 to 180 minutes", 401, 2,
-                   TIMER_DIM_COLOR);
+  appButton(131, 335, 204, webRunning ? "Web running" : "Start", RGB565(44, 32, 15), webRunning ? TIMER_DIM_COLOR : TIMER_ARC_COLOR);
+  timerText(webRunning ? "Stop website timer first" : "1 to 180 minutes", 233, 426,
+            timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR, 250);
   finishAppFrame();
 }
 void drawPlannerApp() {
-  appHeader("Reminders", plannerEverLoaded
-                             ? (plannerOnline ? "Assignments & exams" : "Saved list - offline")
-                             : "Waiting for sync");
+  appHeader("Reminders", plannerEverLoaded ? (plannerOnline ? "Tasks and exams" : "Saved offline") : "Syncing");
   int pages = max(1, (int)(plannerItems.size() + 2) / 3);
   plannerPage = constrain(plannerPage, 0, pages - 1);
   if (plannerItems.empty()) {
@@ -2538,39 +2539,31 @@ void drawPlannerApp() {
       message = "Update website to sync";
     else if (plannerHttpStatus < 0 || plannerHttpStatus >= 400)
       message = "Website sync unavailable";
-    drawCenteredText(message, 213, 2, RGB565_WHITE);
+    timerText(message, 233, 245, appBody, sizeof(appBody) / sizeof(TimerGlyph), RGB565_WHITE, 286);
   }
   for (int row = 0; row < 3; row++) {
     int index = plannerPage * 3 + row;
     if (index >= (int)plannerItems.size())
       break;
     const PlannerItem &item = plannerItems[index];
-    int y = 119 + row * 83;
-    uint16_t color = item.exam ? RGB565(246, 159, 37) : RGB565(72, 173, 229);
-    canvas->fillRoundRect(68, y, 330, 73, 15, RGB565(22, 24, 31));
-    appText((item.exam ? "EXAM " : "DUE ") + item.date, 84, y + 8, 2, color, 24);
-    appText(item.subject + ": " + item.title, 84, y + 36, 2, RGB565_WHITE, 24);
+    int baseline = 142 + row * 80;
+    uint16_t color = item.exam ? TIMER_ARC_COLOR : RGB565(72, 173, 229);
+    String subject = uiTruncate((item.exam ? String("Exam: ") : String("")) + item.subject,
+                                appBody, sizeof(appBody) / sizeof(TimerGlyph), 156);
+    timerText(subject.c_str(), 86, baseline, appBody, sizeof(appBody) / sizeof(TimerGlyph), color, 156, false);
+    String date = uiDate(item.date);
+    timerText(date.c_str(), 330, baseline, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR, 106);
+    auto lines = uiWrap(item.title);
+    if (lines.size() > 2)
+      lines[1] = uiTruncate(lines[1] + "...", appBody, sizeof(appBody) / sizeof(TimerGlyph), 286);
+    for (size_t i = 0; i < min((size_t)2, lines.size()); i++)
+      timerText(lines[i].c_str(), 86, baseline + 25 + i * 25, appBody, sizeof(appBody) / sizeof(TimerGlyph), RGB565_WHITE, 286, false);
+    timerLine(86, baseline + 63, 380, baseline + 63, 0.5f, RGB565(30, 30, 32));
   }
-  appButton(96, 381, 80, "<", RGB565(51, 54, 63));
-  appButton(290, 381, 80, ">", RGB565(51, 54, 63));
-  appText(String(plannerPage + 1) + "/" + String(pages), 209, 397, 2, RGB565_WHITE, 6);
+  appPager(plannerPage, pages);
   finishAppFrame();
 }
 std::vector<String> detailLines;
-void wrapDetailText(const String &value) {
-  String text = screenText(value);
-  while (text.length()) {
-    int cut = min(24, (int)text.length());
-    if (cut < (int)text.length()) {
-      int space = text.lastIndexOf(' ', cut);
-      if (space > 8)
-        cut = space;
-    }
-    detailLines.push_back(text.substring(0, cut));
-    text = text.substring(cut);
-    text.trim();
-  }
-}
 void drawPlannerDetail() {
   if (plannerDetailIndex < 0 || plannerDetailIndex >= (int)plannerItems.size()) {
     uiPage = UI_PLANNER;
@@ -2578,22 +2571,26 @@ void drawPlannerDetail() {
     return;
   }
   const PlannerItem &item = plannerItems[plannerDetailIndex];
-  appHeader(item.exam ? "Exam" : "Reminder", item.date.c_str());
-  detailLines.clear();
-  wrapDetailText(item.subject);
-  wrapDetailText(item.title);
-  wrapDetailText(item.notes);
+  String date = uiDate(item.date);
+  appHeader(item.exam ? "Exam" : "Reminder", date.c_str());
+  String subject = uiTruncate(item.subject, appNames, sizeof(appNames) / sizeof(TimerGlyph), 286);
+  timerText(subject.c_str(), 86, 151, appNames, sizeof(appNames) / sizeof(TimerGlyph),
+            item.exam ? TIMER_ARC_COLOR : RGB565(72, 173, 229), 286, false);
+  detailLines = uiWrap(item.title);
+  auto notes = uiWrap(item.notes);
+  if (!notes.empty()) {
+    detailLines.push_back("");
+    detailLines.insert(detailLines.end(), notes.begin(), notes.end());
+  }
   int pages = max(1, (int)(detailLines.size() + 6) / 7);
   detailPage = constrain(detailPage, 0, pages - 1);
   for (int row = 0; row < 7; row++) {
     int index = detailPage * 7 + row;
     if (index >= (int)detailLines.size())
       break;
-    appText(detailLines[index], 88, 128 + row * 30, 2, RGB565_WHITE);
+    timerText(detailLines[index].c_str(), 86, 187 + row * 28, appBody, sizeof(appBody) / sizeof(TimerGlyph), RGB565_WHITE, 286, false);
   }
-  appButton(96, 381, 80, "<", RGB565(51, 54, 63));
-  appButton(290, 381, 80, ">", RGB565(51, 54, 63));
-  appText(String(detailPage + 1) + "/" + String(pages), 209, 397, 2, RGB565_WHITE);
+  appPager(detailPage, pages);
   finishAppFrame();
 }
 void drawCurrentApp() {
@@ -2654,12 +2651,12 @@ void stopTimerFromTouch(bool reset) {
 }
 void handleAppTap(int16_t x, int16_t y) {
   if ((uiPage == UI_FACE || (uiPage == UI_LOCAL_TIMER && timerIsLocal)) && timerActive) {
-    int dy = y - 377, leftDx = x - 133, rightDx = x - 333;
-    if (leftDx * leftDx + dy * dy <= 48 * 48) {
+    int dy = y - 369, leftDx = x - 133, rightDx = x - 333;
+    if (leftDx * leftDx + dy * dy <= 54 * 54) {
       stopTimerFromTouch(false);
       return;
     }
-    if (rightDx * rightDx + dy * dy <= 48 * 48) {
+    if (rightDx * rightDx + dy * dy <= 54 * 54) {
       if (timerIsLocal) {
         timerPaused = !timerPaused;
         timerLastTickMs = millis();
@@ -2668,6 +2665,7 @@ void handleAppTap(int16_t x, int16_t y) {
         stopTimerFromTouch(true);
       return;
     }
+    return;
   }
   if (uiPage != UI_FACE && hitTest(x, y, 60, 28, 118, 91)) {
     appBack();
@@ -2681,7 +2679,7 @@ void handleAppTap(int16_t x, int16_t y) {
     else if (y >= 302 && y <= 390)
       uiPage = UI_LOCAL_TIMER;
     drawCurrentApp();
-  } else if (uiPage == UI_RECORD && hitTest(x, y, 119, 326, 347, 374)) {
+  } else if (uiPage == UI_RECORD && hitTest(x, y, 123, 326, 343, 386)) {
     if (isRecording) {
       stopRecording("Record app");
       recordAppError = false;
@@ -2690,13 +2688,14 @@ void handleAppTap(int16_t x, int16_t y) {
     }
     drawRecordApp();
   } else if (uiPage == UI_LOCAL_TIMER) {
-    if (y >= 247 && y <= 295) {
-      if (x >= 102 && x <= 202)
-        localTimerMinutes = max(1, localTimerMinutes - 1);
-      if (x >= 264 && x <= 364)
-        localTimerMinutes = min(180, localTimerMinutes + 1);
+    int dy = y - 280;
+    if ((x - 143) * (x - 143) + dy * dy <= 32 * 32) {
+      localTimerMinutes = max(1, localTimerMinutes - 1);
       drawLocalTimerSetup();
-    } else if (hitTest(x, y, 131, 326, 335, 374) && !timerActive) {
+    } else if ((x - 323) * (x - 323) + dy * dy <= 32 * 32) {
+      localTimerMinutes = min(180, localTimerMinutes + 1);
+      drawLocalTimerSetup();
+    } else if (hitTest(x, y, 131, 335, 335, 395) && !timerActive) {
       timerIsLocal = true;
       timerPaused = false;
       applyTimerState(localTimerMinutes * 60, localTimerMinutes * 60, "OFFLINE");
@@ -2708,8 +2707,8 @@ void handleAppTap(int16_t x, int16_t y) {
       if (x > 276)
         plannerPage = min(max(0, (int)(plannerItems.size() - 1) / 3), plannerPage + 1);
       drawPlannerApp();
-    } else if (y >= 119 && y < 368) {
-      int index = plannerPage * 3 + (y - 119) / 83;
+    } else if (y >= 121 && y < 361) {
+      int index = plannerPage * 3 + (y - 121) / 80;
       if (index < (int)plannerItems.size()) {
         plannerDetailIndex = index;
         detailPage = 0;
@@ -2785,7 +2784,7 @@ void setup() {
       delay(1000);
   }
   canvas->setRotation(SCREEN_ROTATION);
-  gfx->setBrightness(BRIGHTNESS_LEVELS[brightnessLevel]);
+  gfx->setBrightness((brightnessPercent * 220 + 50) / 100);
 
   randomSeed(esp_random());
 
@@ -2867,7 +2866,18 @@ void handleTouchInput(unsigned long now) {
       present = true;
     }
   }
+  bool wasTouchActive = touchTracker.active();
   StudyBotInput::Event event = touchTracker.sample(present, x, y, now);
+  if (present && !wasTouchActive && inControlCenter && hitTest(x, y, 86, 345, 380, 390))
+    brightnessDragging = true;
+  if (brightnessDragging) {
+    if (present)
+      setBrightnessFromTouch(x);
+    if (!touchTracker.active())
+      brightnessDragging = false;
+    faceDoubleTap.clear();
+    return;
+  }
   if (touchTracker.active() && isBlinking) {
     isBlinking = false;
     refreshFace();
@@ -2904,6 +2914,7 @@ void loop() {
   snoreTick();
 
   syncApplyTick();
+  controlPanelTick();
 
   if (WiFi.status() == WL_CONNECTED || setupApActive) {
     server.handleClient();
@@ -2922,7 +2933,7 @@ void loop() {
         Serial.println("mDNS ready (started late).");
       }
     }
-  } else if (!setupApActive && millis() - lastWifiCheckAt > 10000) {
+  } else if (wifiEnabled && !setupApActive && millis() - lastWifiCheckAt > 10000) {
 
     lastWifiCheckAt = millis();
     wifiReconnectCount++;

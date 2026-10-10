@@ -5,16 +5,9 @@ const sim = {
   page: 'face', controls: false, recording: false, recordStart: 0,
   minutes: 25, local: null, web: null, items: [], listPage: 0,
   detail: null, detailPage: 0, stopSession: null,
-  brightness: 2, sound: 2, wifi: true, mode: 'relaxed', zapUntil: 0, lastTap: null,
+  brightness: 100, wifi: true, wifiConnectingUntil: 0, syncUntil: 0, mode: 'relaxed', zapUntil: 0, lastTap: null,
 };
 const WHITE = '#fff', DIM = '#96918a', AMBER = '#f59e23', RED = '#ee4a63';
-function txt(text, x, y, size = 2, color = WHITE, center = false) {
-  ctx.fillStyle = color;
-  ctx.font = `${8 * size}px monospace`;
-  ctx.textAlign = center ? 'center' : 'left';
-  ctx.textBaseline = 'top';
-  ctx.fillText(text, x, y);
-}
 function round(x, y, w, h, r, color) {
   ctx.fillStyle = color;
   ctx.beginPath();
@@ -28,16 +21,39 @@ function line(x1, y1, x2, y2, width, color) {
   ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
   ctx.lineWidth = width; ctx.lineCap = 'round'; ctx.strokeStyle = color; ctx.stroke();
 }
-function smoothText(text, x, y, size, color = WHITE, centered = false, weight = 400) {
+function smoothText(text, x, y, size, color = WHITE, centered = false, weight = 400, maxWidth = centered ? 236 : 245) {
   ctx.font = `${weight} ${size}px StudyBotTimer, sans-serif`;
   ctx.textAlign = centered ? 'center' : 'left'; ctx.textBaseline = 'alphabetic';
-  ctx.fillStyle = color; ctx.fillText(text, x, y, centered ? 268 : 245);
+  ctx.fillStyle = color; ctx.fillText(text, x, y, maxWidth);
 }
-function button(x, y, w, label, color = '#3c3e46') {
-  round(x, y, w, 48, 18, color); txt(label, x + w / 2, y + 16, 2, WHITE, true);
+function button(x, y, w, label, color, textColor) {
+  round(x, y, w, 60, 30, color);
+  smoothText(label, x + w / 2, y + 38, 22, textColor, true, 400, w - 24);
 }
 function header(title, sub) {
-  txt('‹', 99, 47, 4); txt(title, 233, 40, 3, WHITE, true); txt(sub, 233, 82, 2, DIM, true);
+  line(113, 59, 101, 70, 2.8, DIM); line(101, 70, 113, 81, 2.8, DIM);
+  smoothText(title, 233, 79, 32, WHITE, true, 500, 250);
+  smoothText(sub, 233, 110, 18, DIM, true, 400, 268);
+}
+function pager(page, pages) {
+  if (pages <= 1) return;
+  circle(133, 405, 24, '#1d1d20'); circle(333, 405, 24, '#1d1d20');
+  const left = page > 0 ? WHITE : '#525257', right = page < pages - 1 ? WHITE : '#525257';
+  line(136, 397, 128, 405, 2.8, left); line(128, 405, 136, 413, 2.8, left);
+  line(330, 397, 338, 405, 2.8, right); line(338, 405, 330, 413, 2.8, right);
+  smoothText(`${page + 1} / ${pages}`, 233, 412, 18, DIM, true);
+}
+function dateLabel(date) {
+  const match = date?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const month = match ? Number(match[2]) : 0;
+  return month >= 1 && month <= 12 ? `${Number(match[3])} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][month - 1]} ${match[1]}` : date || 'No date';
+}
+function fitText(value, width, size = 22) {
+  ctx.font = `400 ${size}px StudyBotTimer, sans-serif`;
+  if (ctx.measureText(value).width <= width) return value;
+  let text = value;
+  while (text.length && ctx.measureText(text + '...').width > width) text = text.slice(0, -1);
+  return text.trimEnd() + '...';
 }
 function clock(sec) {
   sec = Math.max(0, Math.ceil(sec));
@@ -47,40 +63,65 @@ function remaining(timer) { return timer.paused ? timer.left : Math.max(0, (time
 function timerScreen(timer, local) {
   const fraction = Math.min(1, remaining(timer) / timer.total);
   ctx.lineWidth = 6; ctx.strokeStyle = '#262421'; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.arc(233, 174, 148, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(233, 174, 132, 0, Math.PI * 2); ctx.stroke();
   ctx.strokeStyle = AMBER;
   if (fraction > 0) {
-    ctx.beginPath(); ctx.arc(233, 174, 148, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fraction); ctx.stroke();
+    ctx.beginPath(); ctx.arc(233, 174, 132, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fraction); ctx.stroke();
   }
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
   ctx.font = '100 120px StudyBotTimer, sans-serif'; ctx.fillStyle = WHITE;
-  ctx.fillText(clock(remaining(timer)), 233, 210, 268);
+  ctx.fillText(clock(remaining(timer)), 233, 210, 236);
   ctx.font = '400 18px StudyBotTimer, sans-serif'; ctx.fillStyle = '#96918a';
   ctx.fillText(timer.paused ? 'PAUSED' : local ? 'OFFLINE' : timer.label, 233, 247);
-  circle(133, 377, 44, '#37373a'); circle(133, 377, 41, '#28282a');
-  circle(333, 377, 44, '#4a330f'); circle(333, 377, 41, '#261c0c');
-  ctx.fillStyle = WHITE; ctx.fillText(local ? 'Cancel' : 'Stop', 133, 383);
-  ctx.fillStyle = AMBER; ctx.fillText(local ? (timer.paused ? 'Resume' : 'Pause') : 'Reset', 333, 383);
+  circle(133, 369, 50, '#37373a'); circle(133, 369, 47, '#28282a');
+  circle(333, 369, 50, '#4a330f'); circle(333, 369, 47, '#261c0c');
+  smoothText(local ? 'Cancel' : 'Stop', 133, 377, 22, WHITE, true, 400, 90);
+  smoothText(local ? (timer.paused ? 'Resume' : 'Pause') : 'Reset', 333, 377, 22, AMBER, true, 400, 90);
 }
-function wrap(value, width = 24) {
-  const lines = []; let text = value;
+function wrap(value, width = 286) {
+  const lines = []; let text = value.trim();
+  ctx.font = '400 22px StudyBotTimer, sans-serif';
   while (text.length) {
-    let n = Math.min(width, text.length);
-    if (n < text.length) { const i = text.lastIndexOf(' ', n); if (i > 8) n = i; }
-    lines.push(text.slice(0, n)); text = text.slice(n).trim();
+    let cut = 1;
+    while (cut < text.length && ctx.measureText(text.slice(0, cut + 1)).width <= width) cut++;
+    if (cut < text.length) { const space = text.lastIndexOf(' ', cut - 1); if (space > 0) cut = space; }
+    lines.push(text.slice(0, cut).trim()); text = text.slice(cut).trim();
   }
   return lines;
 }
+function wifiConnected() { return sim.wifi && Date.now() >= sim.wifiConnectingUntil; }
+function wifiMessage() { return !sim.wifi ? 'WiFi disconnected' : wifiConnected() ? 'WiFi connected' : 'WiFi connecting...'; }
+function setBrightness(x) {
+  sim.brightness = 10 + Math.floor((Math.max(107, Math.min(359, x)) - 107) * 90 / 252);
+  draw();
+}
+function controlArc(cx, cy, radius, start, end, color) {
+  ctx.beginPath(); ctx.arc(cx, cy, radius, start * Math.PI / 180, end * Math.PI / 180);
+  ctx.lineWidth = 3.6; ctx.lineCap = 'round'; ctx.strokeStyle = color; ctx.stroke();
+}
+function controlArrow(cx, cy, radius, angle, color) {
+  const a = angle * Math.PI / 180, x = cx + radius * Math.cos(a), y = cy + radius * Math.sin(a);
+  [-1, 1].forEach(side => line(x, y, x + 8 * Math.sin(a) + side * 6 * Math.cos(a), y - 8 * Math.cos(a) + side * 6 * Math.sin(a), 3.6, color));
+}
 function controlsScreen() {
-  [[75, sim.brightness, '☀', '#ffc83c'], [183, sim.sound, sim.sound ? '♪' : '×', '#78c8f0']].forEach(([x, level, icon, color]) => {
-    round(x, 75, 94, 316, 47, '#5a7370');
-    const height = 316 * (level + 1) / 3;
-    round(x, 391 - height, 94, height, 47, '#e6f5f0');
-    txt(icon, x + 47, 329, 5, color, true);
-  });
-  [[75, sim.wifi ? '#468ce6' : '#6e6e6e', '⌁'], [187, '#28c864', '↻'], [299, '#4b4e55', '×']].forEach(([y, color, icon]) => {
-    round(291, y, 100, 92, 22, color); txt(icon, 341, y + 24, 5, WHITE, true);
-  });
+  const connected = wifiConnected(), wifiColor = sim.wifi ? '#60aeff' : DIM, syncColor = connected ? '#67da9b' : DIM;
+  header('Controls', wifiMessage());
+  round(86, 142, 136, 136, 26, sim.wifi ? '#101f30' : '#1d1d20');
+  round(244, 142, 136, 136, 26, connected ? '#11241b' : '#1d1d20');
+  circle(154, 202, 3, wifiColor);
+  controlArc(154, 202, 15, 220, 320, wifiColor); controlArc(154, 202, 27, 220, 320, wifiColor);
+  controlArc(312, 192, 20, -45, 120, syncColor); controlArc(312, 192, 20, 135, 300, syncColor);
+  controlArrow(312, 192, 20, 120, syncColor); controlArrow(312, 192, 20, 300, syncColor);
+  smoothText('WiFi', 154, 238, 22, WHITE, true, 400, 110);
+  smoothText('Sync', 312, 238, 22, WHITE, true, 400, 110);
+  smoothText(!sim.wifi ? 'Off' : connected ? 'On' : 'Connecting', 154, 262, 18, wifiColor, true, 400, 112);
+  smoothText(!connected ? 'Offline' : sim.syncUntil > Date.now() ? 'Syncing...' : 'Synced', 312, 262, 18, syncColor, true, 400, 112);
+  round(86, 303, 294, 94, 26, '#1d1d20');
+  smoothText('Brightness', 107, 333, 22, WHITE, false, 400, 186);
+  smoothText(`${sim.brightness}%`, 337, 332, 18, DIM, true, 400, 50);
+  const thumbX = 107 + (sim.brightness - 10) * 252 / 90;
+  line(107, 365, 359, 365, 10, '#3c3c40'); line(107, 365, thumbX, 365, 10, '#e6e6eb');
+  circle(thumbX, 365, 12, WHITE);
 }
 function faceScreen() {
   const left = sim.zapUntil - Date.now();
@@ -117,7 +158,7 @@ function faceScreen() {
 }
 function draw() {
   const active = sim.local || sim.web;
-  let description = sim.controls ? 'Control panel: brightness, sound, WiFi, sync and close.'
+  let description = sim.controls ? `Control panel: ${wifiMessage()}. WiFi and Sync buttons. Brightness slider ${sim.brightness}%. Back arrow to close.`
     : sim.page === 'apps' ? 'Apps: Record class, Reminders and exams, Offline timer. Back arrow for face.'
       : sim.page === 'record' ? `Record class: ${sim.recording ? 'Recording ' + clock((Date.now() - sim.recordStart) / 1000) + '. Stop recording.' : 'Ready to record. Record button.'}`
         : sim.page === 'planner' ? 'Reminders: ' + sim.items.slice(sim.listPage * 3, sim.listPage * 3 + 3).map(i => i.subject + ': ' + i.title + ' ' + i.date).join('; ')
@@ -159,43 +200,53 @@ function draw() {
     });
   }
   if (sim.page === 'record') {
-    header('Record class', 'BOOT is a shortcut'); circle(233, 166, 42, RED);
-    if (sim.recording) round(217, 150, 32, 32, 4, WHITE); else circle(233, 166, 14, WHITE);
-    txt(clock(sim.recording ? (Date.now() - sim.recordStart) / 1000 : 0), 233, 225, 5, WHITE, true);
-    txt(sim.recording ? 'Recording to SD' : 'Ready to record', 233, 279, 2, DIM, true);
-    button(119, 326, 228, sim.recording ? 'Stop recording' : 'Record', RED);
-    txt('Tap to start or stop', 233, 400, 2, DIM, true);
+    header('Record class', 'BOOT shortcut');
+    ctx.font = '100 120px StudyBotTimer, sans-serif'; ctx.fillStyle = WHITE;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
+    ctx.fillText(clock(sim.recording ? (Date.now() - sim.recordStart) / 1000 : 0), 233, 245, 250);
+    if (sim.recording) {
+      circle(179, 276, 5, RED); smoothText('Recording', 245, 282, 18, DIM, true);
+    } else smoothText('Ready to record', 233, 282, 18, DIM, true);
+    button(123, 326, 220, sim.recording ? 'Stop recording' : 'Record', '#36151d', '#fa6f85');
   }
   if (sim.page === 'local') {
     if (sim.local) timerScreen(sim.local, true);
     else {
-      header('Offline timer', 'No WiFi needed'); txt(clock(sim.minutes * 60), 233, 161, 7, WHITE, true);
-      button(102, 247, 100, '-1'); button(264, 247, 100, '+1');
-      button(131, 326, 204, sim.web ? 'Web running' : 'Start', sim.web ? '#41434a' : '#d88517');
-      txt(sim.web ? 'Stop website timer first' : '1 to 180 minutes', 233, 401, 2, DIM, true);
+      header('Offline timer', 'Works offline');
+      ctx.font = '100 120px StudyBotTimer, sans-serif'; ctx.fillStyle = WHITE;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText(clock(sim.minutes * 60), 233, 220, 236);
+      circle(143, 280, 28, '#1d1d20'); circle(323, 280, 28, '#1d1d20');
+      line(135, 280, 151, 280, 2.8, WHITE); line(315, 280, 331, 280, 2.8, WHITE); line(323, 272, 323, 288, 2.8, WHITE);
+      smoothText('minutes', 233, 286, 18, DIM, true);
+      button(131, 335, 204, sim.web ? 'Web running' : 'Start', '#2c200f', sim.web ? DIM : AMBER);
+      smoothText(sim.web ? 'Stop website timer first' : '1 to 180 minutes', 233, 426, 18, DIM, true, 400, 250);
     }
   }
   if (sim.page === 'planner') {
-    header('Reminders', 'Assignments & exams');
+    header('Reminders', 'Tasks and exams');
     const pages = Math.max(1, Math.ceil(sim.items.length / 3));
     sim.listPage = Math.max(0, Math.min(pages - 1, sim.listPage));
-    if (!sim.items.length) txt('All caught up', 233, 213, 2, WHITE, true);
+    if (!sim.items.length) smoothText('All caught up', 233, 245, 22, WHITE, true, 400, 286);
     sim.items.slice(sim.listPage * 3, sim.listPage * 3 + 3).forEach((item, i) => {
-      const y = 119 + i * 83;
-      round(68, y, 330, 73, 15, '#16181f');
-      txt(`${item.kind === 'exam' ? 'EXAM' : 'DUE'} ${item.date || 'No date'}`, 84, y + 8, 2, item.kind === 'exam' ? AMBER : '#48ade5');
-      const title = `${item.subject}: ${item.title}`;
-      txt(title.length > 24 ? title.slice(0, 22) + '..' : title, 84, y + 36, 2);
+      const baseline = 142 + i * 80, color = item.kind === 'exam' ? AMBER : '#48ade5';
+      smoothText(fitText(`${item.kind === 'exam' ? 'Exam: ' : ''}${item.subject}`, 156), 86, baseline, 22, color, false, 400, 156);
+      smoothText(dateLabel(item.date), 330, baseline, 18, DIM, true, 400, 106);
+      const lines = wrap(item.title);
+      if (lines.length > 2) lines[1] = fitText(lines[1] + '...', 286);
+      lines.slice(0, 2).forEach((text, row) => smoothText(text, 86, baseline + 25 + row * 25, 22, WHITE, false, 400, 286));
+      line(86, baseline + 63, 380, baseline + 63, 1, '#1e1e20');
     });
-    button(96, 381, 80, '<'); button(290, 381, 80, '>'); txt(`${sim.listPage + 1}/${pages}`, 233, 397, 2, WHITE, true);
+    pager(sim.listPage, pages);
   }
   if (sim.page === 'detail') {
-    const item = sim.detail; header(item.kind === 'exam' ? 'Exam' : 'Reminder', item.date || 'No date');
-    const lines = [...wrap(item.subject), ...wrap(item.title), ...wrap(item.notes || '')];
+    const item = sim.detail; header(item.kind === 'exam' ? 'Exam' : 'Reminder', dateLabel(item.date));
+    smoothText(fitText(item.subject, 286, 26), 86, 151, 26, item.kind === 'exam' ? AMBER : '#48ade5', false, 400, 286);
+    const notes = wrap(item.notes || '');
+    const lines = [...wrap(item.title), ...(notes.length ? ['', ...notes] : [])];
     const pages = Math.max(1, Math.ceil(lines.length / 7));
     sim.detailPage = Math.max(0, Math.min(pages - 1, sim.detailPage));
-    lines.slice(sim.detailPage * 7, sim.detailPage * 7 + 7).forEach((line, i) => txt(line, 88, 128 + i * 30, 2));
-    button(96, 381, 80, '<'); button(290, 381, 80, '>'); txt(`${sim.detailPage + 1}/${pages}`, 233, 397, 2, WHITE, true);
+    lines.slice(sim.detailPage * 7, sim.detailPage * 7 + 7).forEach((text, i) => smoothText(text, 86, 187 + i * 28, 22, WHITE, false, 400, 286));
+    pager(sim.detailPage, pages);
   }
   if (badge) circle(233, 88, 10, RED);
 }
@@ -217,17 +268,19 @@ async function stopWeb() {
 }
 function tap(x, y) {
   if (sim.controls) {
-    if (y >= 75 && y <= 391 && x >= 75 && x <= 169) sim.brightness = (sim.brightness + 1) % 3;
-    else if (y >= 75 && y <= 391 && x >= 183 && x <= 277) sim.sound = (sim.sound + 1) % 3;
-    else if (x >= 291 && x <= 391 && y >= 75 && y <= 167) sim.wifi = !sim.wifi;
-    else if (x >= 291 && x <= 391 && y >= 187 && y <= 279) { poll(); $status.textContent = 'Preview reminders and timer refreshed.'; }
-    else sim.controls = false;
+    if (x >= 60 && x <= 118 && y >= 28 && y <= 91) sim.controls = false;
+    else if (x >= 86 && x <= 222 && y >= 142 && y <= 278) {
+      sim.wifi = !sim.wifi; sim.wifiConnectingUntil = sim.wifi ? Date.now() + 1500 : 0;
+      sim.syncUntil = 0; $status.textContent = sim.wifi ? 'WiFi connecting…' : 'WiFi disconnected';
+    } else if (x >= 244 && x <= 380 && y >= 142 && y <= 278 && wifiConnected()) {
+      sim.syncUntil = Date.now() + 1500; poll(); $status.textContent = 'Preview reminders and timer refreshed.';
+    } else if (x >= 86 && x <= 380 && y >= 345 && y <= 390) setBrightness(x);
     draw(); return;
   }
   const timer = sim.local || sim.web;
   if ((sim.page === 'face' || (sim.page === 'local' && sim.local)) && timer) {
-    const leftHit = (x - 133) ** 2 + (y - 377) ** 2 <= 48 ** 2;
-    const rightHit = (x - 333) ** 2 + (y - 377) ** 2 <= 48 ** 2;
+    const leftHit = (x - 133) ** 2 + (y - 369) ** 2 <= 54 ** 2;
+    const rightHit = (x - 333) ** 2 + (y - 369) ** 2 <= 54 ** 2;
     if (leftHit) {
       if (sim.local) { sim.local = null; sim.page = 'local'; } else stopWeb();
       draw(); return;
@@ -240,6 +293,7 @@ function tap(x, y) {
       } else stopWeb();
       draw(); return;
     }
+    return;
   }
   if (sim.page !== 'face' && x >= 60 && x <= 118 && y >= 28 && y <= 91) { back(); return; }
   if (sim.page === 'face' && !timer) {
@@ -253,18 +307,17 @@ function tap(x, y) {
       if (y >= 110 && y <= 198) sim.page = 'record';
       else if (y >= 206 && y <= 294) sim.page = 'planner';
       else if (y >= 302 && y <= 390) sim.page = 'local';
-    } else if (sim.page === 'record' && x >= 119 && x <= 347 && y >= 326 && y <= 374) record();
+    } else if (sim.page === 'record' && x >= 123 && x <= 343 && y >= 326 && y <= 386) record();
     else if (sim.page === 'local' && !sim.local) {
-      if (y >= 247 && y <= 295) {
-        if (x >= 102 && x <= 202) sim.minutes = Math.max(1, sim.minutes - 1);
-        if (x >= 264 && x <= 364) sim.minutes = Math.min(180, sim.minutes + 1);
-      } else if (x >= 131 && x <= 335 && y >= 326 && y <= 374 && !sim.web) {
+      if ((x - 143) ** 2 + (y - 280) ** 2 <= 32 ** 2) sim.minutes = Math.max(1, sim.minutes - 1);
+      else if ((x - 323) ** 2 + (y - 280) ** 2 <= 32 ** 2) sim.minutes = Math.min(180, sim.minutes + 1);
+      else if (x >= 131 && x <= 335 && y >= 335 && y <= 395 && !sim.web) {
         sim.local = {end: Date.now() + sim.minutes * 60000, total: sim.minutes * 60, paused: false};
       }
     } else if (sim.page === 'planner') {
       if (y >= 381 && y <= 429) sim.listPage += x > 276 ? 1 : x < 190 ? -1 : 0;
-      else if (y >= 119 && y < 368) {
-        const item = sim.items[sim.listPage * 3 + Math.floor((y - 119) / 83)];
+      else if (y >= 121 && y < 361) {
+        const item = sim.items[sim.listPage * 3 + Math.floor((y - 121) / 80)];
         if (item) { sim.detail = item; sim.detailPage = 0; sim.page = 'detail'; }
       }
     } else if (sim.page === 'detail' && y >= 381 && y <= 429) sim.detailPage += x > 276 ? 1 : x < 190 ? -1 : 0;
@@ -277,22 +330,26 @@ function screenPoint(e) {
   return {x: (e.clientX - r.left) * 466 / r.width, y: (e.clientY - r.top) * 466 / r.height};
 }
 canvas.addEventListener('pointerdown', e => {
-  down = {...screenPoint(e), at: Date.now(), movement: 0}; canvas.setPointerCapture(e.pointerId);
+  const p = screenPoint(e);
+  down = {...p, at: Date.now(), movement: 0, slider: sim.controls && p.x >= 86 && p.x <= 380 && p.y >= 345 && p.y <= 390};
+  canvas.setPointerCapture(e.pointerId);
+  if (down.slider) setBrightness(p.x);
 });
 canvas.addEventListener('pointermove', e => {
   if (!down) return;
-  const p = screenPoint(e); down.movement = Math.max(down.movement, Math.abs(p.x - down.x), Math.abs(p.y - down.y));
+  const p = screenPoint(e); if (down.slider) { setBrightness(p.x); return; } down.movement = Math.max(down.movement, Math.abs(p.x - down.x), Math.abs(p.y - down.y));
 });
 canvas.addEventListener('pointercancel', () => { down = null; sim.lastTap = null; });
 canvas.addEventListener('pointerup', e => {
   if (!down) return;
+  if (down.slider) { setBrightness(screenPoint(e).x); down = null; sim.lastTap = null; return; }
   const {x, y} = screenPoint(e), dx = x - down.x, dy = y - down.y;
   const movement = Math.max(down.movement, Math.abs(dx), Math.abs(dy));
   if (Math.abs(dx) >= 55 && Math.abs(dx) * 10 > Math.abs(dy) * 13) {
     openApps(); $status.textContent = 'App list opened. Tap an app; use the back arrow to return.';
   } else if (dy >= 55 && Math.abs(dy) * 10 > Math.abs(dx) * 13 && down.y <= 155) {
     sim.controls = true; sim.page = 'face'; sim.zapUntil = 0; sim.lastTap = null;
-    $status.textContent = 'Control panel opened from the SD-card edge. Swipe up or tap × to close.';
+    $status.textContent = 'Control panel opened from the SD-card edge. Swipe up or use the back arrow to close.';
   } else if (dy <= -55 && Math.abs(dy) * 10 > Math.abs(dx) * 13 && sim.controls) {
     sim.controls = false; sim.lastTap = null;
   } else if (movement < 30 && Date.now() - down.at <= 500) tap(x, y);
@@ -304,7 +361,7 @@ document.getElementById('face-preview').onclick = showFace;
 document.getElementById('boot-preview').onclick = record;
 let pollBusy = false;
 async function poll() {
-  if (pollBusy) return; pollBusy = true;
+  if (pollBusy || !wifiConnected()) return; pollBusy = true;
   try {
     const [state, tasks, exams] = await Promise.all([
       fetch('/api/robot/timer').then(r => r.json()), fetch('/api/tasks').then(r => r.json()), fetch('/api/exams').then(r => r.json()),
