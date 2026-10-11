@@ -81,6 +81,7 @@ Arduino_DataBus *bus =
 Arduino_CO5300 *gfx = new Arduino_CO5300(bus, LCD_RESET, 0, LCD_WIDTH, LCD_HEIGHT, 6, 0, 0, 0);
 
 Arduino_Canvas *canvas = new Arduino_Canvas(LCD_WIDTH, LCD_HEIGHT, gfx);
+uint16_t *faceTransfer = nullptr;
 
 TouchDrvCST92xx touch;
 bool touchReady = false;
@@ -134,7 +135,7 @@ long timerTotalSec = 0;
 String timerLabel = "FOCUS";
 unsigned long timerLastTickMs = 0;
 int lastDrawnTimerSec = -1;
-int lastDrawnArcDeg = -1;
+int lastDrawnTimerPhase = -1;
 unsigned long lastTimerDrawMs = 0;
 
 const uint16_t TIMER_ARC_COLOR = RGB565(245, 158, 35);
@@ -145,7 +146,7 @@ const uint16_t TIMER_DIM_COLOR = RGB565(150, 145, 138);
 void drawTimerScreen(float remainingF = -1.0f);
 void refreshFace();
 void scheduleNextBlink();
-void drawControlCenter(bool syncFlash);
+void drawControlCenter();
 void timerText(const char *text, int centerX, int baseline, const TimerGlyph *glyphs,
                size_t count, uint16_t color, int maxWidth, bool centered);
 
@@ -1085,7 +1086,7 @@ void setBrightnessFromTouch(int16_t x) {
   brightnessPercent = percent;
   brightnessLevel = percent < 34 ? 0 : percent < 67 ? 1 : 2;
   gfx->setBrightness((brightnessPercent * 220 + 50) / 100);
-  drawControlCenter(false);
+  drawControlCenter();
 }
 
 void toggleWiFiButton() {
@@ -1128,7 +1129,7 @@ void controlArrow(float cx, float cy, float radius, float angle, uint16_t color)
               y - 8 * cosf(a) + side * 6 * sinf(a), 1.8f, color);
 }
 
-void drawControlCenter(bool syncFlash) {
+void drawControlCenter() {
   bool connected = wifiEnabled && WiFi.status() == WL_CONNECTED;
   const char *wifiStatus = !wifiEnabled ? "WiFi disconnected" : connected ? "WiFi connected" : "WiFi connecting...";
   appHeader("Controls", wifiStatus);
@@ -1146,7 +1147,7 @@ void drawControlCenter(bool syncFlash) {
   timerText("WiFi", 154, 238, appBody, sizeof(appBody) / sizeof(TimerGlyph), RGB565_WHITE, 110, true);
   timerText("Sync", 312, 238, appBody, sizeof(appBody) / sizeof(TimerGlyph), RGB565_WHITE, 110, true);
   const char *wifiLabel = !wifiEnabled ? "Off" : connected ? "On" : "Connecting";
-  const char *syncLabel = !connected ? "Offline" : (syncFlash || controlSyncPending) ? "Syncing..." : controlSyncFailed ? "Try again" : isSynced ? "Synced" : "Refresh";
+  const char *syncLabel = !connected ? "Offline" : controlSyncPending ? "Syncing..." : controlSyncFailed ? "Try again" : isSynced ? "Synced" : "Refresh";
   timerText(wifiLabel, 154, 262, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), wifiColor, 112, true);
   timerText(syncLabel, 312, 262, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), syncColor, 112, true);
   canvas->fillRoundRect(86, 303, 294, 94, 26, RGB565(29, 29, 32));
@@ -1162,7 +1163,7 @@ void drawControlCenter(bool syncFlash) {
 
 void triggerSync() {
   if (!wifiEnabled || WiFi.status() != WL_CONNECTED) {
-    drawControlCenter(false);
+    drawControlCenter();
     return;
   }
   controlSyncRequestedAt = millis();
@@ -1170,7 +1171,7 @@ void triggerSync() {
   controlSyncFailed = false;
   if (syncTaskHandle)
     xTaskNotifyGive(syncTaskHandle);
-  drawControlCenter(true);
+  drawControlCenter();
 }
 
 void closeControlCenter() {
@@ -1185,7 +1186,7 @@ void handleControlCenterTap(int16_t x, int16_t y) {
     closeControlCenter();
   else if (hitTest(x, y, 86, 142, 222, 278)) {
     toggleWiFiButton();
-    drawControlCenter(false);
+    drawControlCenter();
   } else if (hitTest(x, y, 244, 142, 380, 278))
     triggerSync();
   else if (hitTest(x, y, 86, 345, 380, 390))
@@ -1201,7 +1202,7 @@ void toggleControlCenter() {
     uiPage = UI_FACE;
     isReacting = false;
     inControlCenter = true;
-    drawControlCenter(false);
+    drawControlCenter();
   }
 }
 
@@ -1213,40 +1214,95 @@ void facePixel(int x, int y, uint16_t color, uint8_t alpha) {
   frame[index] = alpha == 255 ? color : timerBlend(color, frame[index], alpha);
 }
 
+void clearFaceFrame(StudyBotFace::Frame kind) {
+  if (kind == StudyBotFace::Frame::Full || !faceTransfer) {
+    canvas->fillScreen(BG_COLOR);
+    return;
+  }
+  auto rect = StudyBotFace::logicalRect(kind);
+  canvas->fillRect(rect.x, rect.y, rect.width, rect.height, BG_COLOR);
+}
+
+void showFaceFrame(StudyBotFace::Frame kind) {
+  if (kind == StudyBotFace::Frame::Full || !faceTransfer) {
+    flushFrame();
+    return;
+  }
+  // Pack the canvas's rotated face region without redrawing the static screen.
+  auto rect = StudyBotFace::frameRect(LCD_WIDTH, LCD_HEIGHT, SCREEN_ROTATION, kind);
+  uint16_t *frame = canvas->getFramebuffer();
+  for (int row = 0; row < rect.height; row++)
+    memcpy(faceTransfer + row * rect.width,
+           frame + (rect.y + row) * LCD_WIDTH + rect.x,
+           rect.width * sizeof(uint16_t));
+  gfx->draw16bitRGBBitmap(rect.x, rect.y, faceTransfer, rect.width, rect.height);
+}
+
 void drawSoftCapsule(float cx, float cy, float width, float height, uint16_t color) {
   float radius = min(width, height) * 0.5f;
   float straightX = width * 0.5f - radius, straightY = height * 0.5f - radius;
-  for (int y = floorf(cy - height * 0.5f - 1); y <= ceilf(cy + height * 0.5f + 1); y++) {
-    float dy = max(0.0f, fabsf(y + 0.5f - cy) - straightY);
-    for (int x = floorf(cx - width * 0.5f - 1); x <= ceilf(cx + width * 0.5f + 1); x++) {
-      float dx = max(0.0f, fabsf(x + 0.5f - cx) - straightX);
+  for (int x = floorf(cx - width * 0.5f - 1); x <= ceilf(cx + width * 0.5f + 1); x++) {
+    float dx = max(0.0f, fabsf(x + 0.5f - cx) - straightX);
+    auto column = StudyBotFace::softColumn(cy, dx / radius, radius, radius, straightY);
+    auto edgePixel = [&](int y) {
+      float dy = max(0.0f, fabsf(y + 0.5f - cy) - straightY);
       facePixel(x, y, color, StudyBotFace::circleCoverage(dx * dx + dy * dy, radius));
-    }
+    };
+    for (int y = column.first; y < column.solidFirst && y <= column.last; y++)
+      edgePixel(y);
+    if (column.solidFirst <= column.solidLast)
+      canvas->drawFastVLine(x, column.solidFirst, column.solidLast - column.solidFirst + 1, color);
+    for (int y = column.solidLast + 1; y <= column.last; y++)
+      edgePixel(y);
   }
 }
 
-void drawSoftEllipse(float cx, float cy, float rx, float ry, uint16_t color, bool lowerHalf) {
+void drawSoftHalfEllipse(float cx, float cy, float rx, float ry, uint16_t color) {
   float edgeRadius = min(rx, ry);
-  int firstY = lowerHalf ? floorf(cy) : floorf(cy - ry - 1);
-  for (int y = firstY; y <= ceilf(cy + ry + 1); y++) {
-    float dy = (y + 0.5f - cy) / ry;
-    for (int x = floorf(cx - rx - 1); x <= ceilf(cx + rx + 1); x++) {
-      float dx = (x + 0.5f - cx) / rx;
+  int firstY = floorf(cy);
+  for (int x = floorf(cx - rx - 1); x <= ceilf(cx + rx + 1); x++) {
+    float dx = (x + 0.5f - cx) / rx;
+    auto column = StudyBotFace::softColumn(cy, dx, ry, edgeRadius);
+    column.first = max(firstY, column.first);
+    column.solidFirst = max(firstY, column.solidFirst);
+    auto edgePixel = [&](int y) {
+      float dy = (y + 0.5f - cy) / ry;
       facePixel(x, y, color, StudyBotFace::circleCoverage((dx * dx + dy * dy) * edgeRadius * edgeRadius, edgeRadius));
-    }
+    };
+    for (int y = column.first; y < column.solidFirst && y <= column.last; y++)
+      edgePixel(y);
+    if (column.solidFirst <= column.solidLast)
+      canvas->drawFastVLine(x, column.solidFirst, column.solidLast - column.solidFirst + 1, color);
+    for (int y = max(column.first, column.solidLast + 1); y <= column.last; y++)
+      edgePixel(y);
   }
 }
 
 void drawEye(int16_t cx, int16_t cy, float openness) {
-  for (int y = cy - EYE_RADIUS - 1; y <= cy + EYE_RADIUS + 1; y++) {
-    float dy = y + 0.5f - cy, lidY = dy + openness;
-    for (int x = cx - EYE_RADIUS - 1; x <= cx + EYE_RADIUS + 1; x++) {
-      float dx = x + 0.5f - cx;
+  // Fill solid spans directly; calculate coverage only along the curved edges.
+  for (int x = cx - EYE_RADIUS - 1; x <= cx + EYE_RADIUS + 1; x++) {
+    float dx = x + 0.5f - cx;
+    auto column = StudyBotFace::eyeColumn(dx, cy, EYE_RADIUS, openness);
+    auto edgePixel = [&](int y) {
+      float dy = y + 0.5f - cy, lidY = dy + openness;
       uint8_t outer = StudyBotFace::circleCoverage(dx * dx + dy * dy, EYE_RADIUS);
       if (!outer)
-        continue;
+        return;
       uint8_t lid = StudyBotFace::circleCoverage(dx * dx + lidY * lidY, EYE_RADIUS);
       facePixel(x, y, eyeColor, ((uint16_t)outer * (255 - lid)) / 255);
+    };
+    for (int y = column.first; y < column.interiorFirst && y <= column.last; y++)
+      edgePixel(y);
+    if (column.solidFirst <= column.solidLast) {
+      for (int y = column.visibleFirst; y < column.solidFirst; y++)
+        edgePixel(y);
+      canvas->drawFastVLine(x, column.solidFirst,
+                            column.solidLast - column.solidFirst + 1, eyeColor);
+      for (int y = column.solidLast + 1; y <= column.last; y++)
+        edgePixel(y);
+    } else {
+      for (int y = column.visibleFirst; y <= column.last; y++)
+        edgePixel(y);
     }
   }
 }
@@ -1256,8 +1312,8 @@ void drawSparkle(int16_t x, int16_t y, int16_t size) {
   timerLine(x, y - size, x, y + size, 0.8f, eyeColor);
 }
 
-void drawFace(float openness, bool sparkles) {
-  canvas->fillScreen(BG_COLOR);
+void drawFace(float openness, bool sparkles, StudyBotFace::Frame kind = StudyBotFace::Frame::Full) {
+  clearFaceFrame(kind);
 
   int16_t leftX = LCD_WIDTH / 2 - EYE_OFFSET_X;
   int16_t rightX = LCD_WIDTH / 2 + EYE_OFFSET_X;
@@ -1266,34 +1322,31 @@ void drawFace(float openness, bool sparkles) {
   drawEye(rightX, EYE_CENTER_Y, openness);
 
   if (sparkles) {
-    if (random(3) == 0)
-      drawSparkle(leftX - EYE_RADIUS - 16, EYE_CENTER_Y - EYE_RADIUS - 4, 5);
-    if (random(3) == 0)
-      drawSparkle(rightX + EYE_RADIUS + 16, EYE_CENTER_Y - EYE_RADIUS - 4, 5);
-    if (random(3) == 0)
-      drawSparkle(LCD_WIDTH / 2, EYE_CENTER_Y - EYE_RADIUS - 30, 4);
+    drawSparkle(leftX - EYE_RADIUS - 16, EYE_CENTER_Y - EYE_RADIUS - 4, 5);
+    drawSparkle(rightX + EYE_RADIUS + 16, EYE_CENTER_Y - EYE_RADIUS - 4, 5);
+    drawSparkle(LCD_WIDTH / 2, EYE_CENTER_Y - EYE_RADIUS - 30, 4);
   }
 
-  flushFrame();
+  showFaceFrame(kind);
 }
 
-void drawSleepyEye(int16_t cx, int16_t cy, float scale, float xOffset, float closure = 0) {
-  drawSoftCapsule(cx + xOffset, cy, EYE_RADIUS * 1.7f * scale,
-                  max(4.0f, 26.0f * scale * (1.0f - 0.85f * closure)), SLEEPY_EYE_COLOR);
+void drawSleepyEye(int16_t cx, int16_t cy, float closure = 0) {
+  drawSoftCapsule(cx, cy, EYE_RADIUS * 1.7f,
+                  max(4.0f, 26.0f * (1.0f - 0.85f * closure)), SLEEPY_EYE_COLOR);
 }
 
-void drawAngryEye(int16_t cx, int16_t cy, float scale, float xOffset, float closure = 0) {
-  float radius = EYE_RADIUS * scale, height = radius * (1.0f - 0.85f * closure);
-  drawSoftEllipse(cx + xOffset, cy, radius, height, ANGRY_EYE_BORDER, true);
-  drawSoftEllipse(cx + xOffset, cy, radius - 5, max(2.0f, height - 5), ANGRY_EYE_FILL, true);
+void drawAngryEye(int16_t cx, int16_t cy, float closure = 0) {
+  float radius = EYE_RADIUS, height = radius * (1.0f - 0.85f * closure);
+  drawSoftHalfEllipse(cx, cy, radius, height, ANGRY_EYE_BORDER);
+  drawSoftHalfEllipse(cx, cy, radius - 5, max(2.0f, height - 5), ANGRY_EYE_FILL);
 }
 
-void drawUrgentEye(int16_t cx, int16_t cy, float scale, float widthFactor) {
-  float height = 2 * EYE_RADIUS * scale;
+void drawUrgentEye(int16_t cx, int16_t cy, float widthFactor) {
+  float height = 2 * EYE_RADIUS;
   drawSoftCapsule(cx, cy, max(6.0f, height * widthFactor), height, URGENT_EYE_COLOR);
 }
 
-void drawStyledFace(EyeMode m, float scale) {
+void drawStyledFace(EyeMode m) {
   canvas->fillScreen(BG_COLOR);
 
   int16_t leftX = LCD_WIDTH / 2 - EYE_OFFSET_X;
@@ -1301,30 +1354,22 @@ void drawStyledFace(EyeMode m, float scale) {
 
   switch (m) {
   case MODE_RELAXED:
-    drawSleepyEye(leftX, EYE_CENTER_Y, scale, 0);
-    drawSleepyEye(rightX, EYE_CENTER_Y, scale, 0);
+    drawSleepyEye(leftX, EYE_CENTER_Y);
+    drawSleepyEye(rightX, EYE_CENTER_Y);
     break;
   case MODE_ANGRY:
-    drawAngryEye(leftX, EYE_CENTER_Y, scale, 0);
-    drawAngryEye(rightX, EYE_CENTER_Y, scale, 0);
+    drawAngryEye(leftX, EYE_CENTER_Y);
+    drawAngryEye(rightX, EYE_CENTER_Y);
     break;
   case MODE_URGENT:
-    drawUrgentEye(leftX, EYE_CENTER_Y, scale, 1.0f);
-    drawUrgentEye(rightX, EYE_CENTER_Y, scale, 1.0f);
+    drawUrgentEye(leftX, EYE_CENTER_Y, 1.0f);
+    drawUrgentEye(rightX, EYE_CENTER_Y, 1.0f);
     break;
   default:
     break;
   }
 
   flushFrame();
-}
-
-void drawCenteredText(const char *text, int16_t cy, uint8_t size, uint16_t color) {
-  int16_t w = (int16_t)(strlen(text) * 6 * size);
-  canvas->setTextColor(color);
-  canvas->setTextSize(size);
-  canvas->setCursor(LCD_WIDTH / 2 - w / 2, cy);
-  canvas->print(text);
 }
 
 uint16_t timerBlend(uint16_t foreground, uint16_t background, uint8_t alpha) {
@@ -1335,17 +1380,7 @@ uint16_t timerBlend(uint16_t foreground, uint16_t background, uint8_t alpha) {
   return (r << 11) | (g << 5) | b;
 }
 int timerFrameIndex(int x, int y) {
-  // Direct framebuffer drawing must keep the canvas's existing orientation.
-  switch (SCREEN_ROTATION) {
-  case 1:
-    return x * LCD_HEIGHT + LCD_HEIGHT - 1 - y;
-  case 2:
-    return (LCD_HEIGHT - 1 - y) * LCD_WIDTH + LCD_WIDTH - 1 - x;
-  case 3:
-    return (LCD_WIDTH - 1 - x) * LCD_HEIGHT + y;
-  default:
-    return y * LCD_WIDTH + x;
-  }
+  return StudyBotFace::frameIndex(x, y, LCD_WIDTH, LCD_HEIGHT, SCREEN_ROTATION);
 }
 void timerCircle(float cx, float cy, float radius, uint16_t color) {
   uint16_t *frame = canvas->getFramebuffer();
@@ -1451,9 +1486,9 @@ void batteryTick(unsigned long now) {
     return;
   batteryState = updated;
   if (isReacting || isBlinking)
-    return; // The next animation frame includes the updated status.
+    return; // Refresh the static indicator when the animation finishes.
   if (inControlCenter)
-    drawControlCenter(false);
+    drawControlCenter();
   else if (uiPage == UI_FACE)
     refreshFace();
   else
@@ -1497,7 +1532,7 @@ void drawTimerScreen(float remainingF) {
 
 void refreshFace() {
   if (inControlCenter) {
-    drawControlCenter(false);
+    drawControlCenter();
     return;
   }
   if (uiPage != UI_FACE) {
@@ -1511,7 +1546,7 @@ void refreshFace() {
   if (currentMode == MODE_SLEEPY) {
     drawFace(IDLE_OPENNESS, false);
   } else {
-    drawStyledFace(currentMode, 1.0f);
+    drawStyledFace(currentMode);
   }
 }
 
@@ -1523,22 +1558,22 @@ void drawIdleAnimation(unsigned long elapsed) {
   }
   float closure = StudyBotFace::blinkClosure(elapsed);
   if (currentMode == MODE_SLEEPY) {
-    drawFace(IDLE_OPENNESS + (BLINK_OPENNESS - IDLE_OPENNESS) * closure, false);
+    drawFace(IDLE_OPENNESS + (BLINK_OPENNESS - IDLE_OPENNESS) * closure, false, StudyBotFace::Frame::Blink);
     return;
   }
-  canvas->fillScreen(BG_COLOR);
+  clearFaceFrame(StudyBotFace::Frame::Blink);
   int16_t leftX = LCD_WIDTH / 2 - EYE_OFFSET_X, rightX = LCD_WIDTH / 2 + EYE_OFFSET_X;
   if (currentMode == MODE_URGENT) {
-    drawUrgentEye(leftX, EYE_CENTER_Y, 1.0f, 1.0f - 0.7f * closure);
-    drawUrgentEye(rightX, EYE_CENTER_Y, 1.0f, 1.0f - 0.7f * closure);
+    drawUrgentEye(leftX, EYE_CENTER_Y, 1.0f - 0.7f * closure);
+    drawUrgentEye(rightX, EYE_CENTER_Y, 1.0f - 0.7f * closure);
   } else if (currentMode == MODE_ANGRY) {
-    drawAngryEye(leftX, EYE_CENTER_Y, 1.0f, 0, closure);
-    drawAngryEye(rightX, EYE_CENTER_Y, 1.0f, 0, closure);
+    drawAngryEye(leftX, EYE_CENTER_Y, closure);
+    drawAngryEye(rightX, EYE_CENTER_Y, closure);
   } else {
-    drawSleepyEye(leftX, EYE_CENTER_Y, 1.0f, 0, closure);
-    drawSleepyEye(rightX, EYE_CENTER_Y, 1.0f, 0, closure);
+    drawSleepyEye(leftX, EYE_CENTER_Y, closure);
+    drawSleepyEye(rightX, EYE_CENTER_Y, closure);
   }
-  flushFrame();
+  showFaceFrame(StudyBotFace::Frame::Blink);
 }
 
 void scheduleNextBlink() {
@@ -1608,7 +1643,8 @@ bool applyEyeMode(const String &value) {
     prefs.putUChar("mode", (uint8_t)currentMode);
   }
 
-  if (!inControlCenter && !isReacting && uiPage == UI_FACE) {
+  if (changed && !inControlCenter && !isReacting && uiPage == UI_FACE) {
+    scheduleNextBlink();
     refreshFace();
   }
   return true;
@@ -1622,7 +1658,7 @@ void applyTimerState(long remaining, long total, const String &label) {
   timerLabel = label;
   timerLastTickMs = millis();
   lastDrawnTimerSec = -1;
-  lastDrawnArcDeg = -1;
+  lastDrawnTimerPhase = -1;
 
   isReacting = false;
   if (!inControlCenter && (uiPage == UI_FACE || (uiPage == UI_LOCAL_TIMER && timerIsLocal)))
@@ -1636,7 +1672,7 @@ void applyTimerStop() {
   timerIsLocal = false;
   timerPaused = false;
   lastDrawnTimerSec = -1;
-  lastDrawnArcDeg = -1;
+  lastDrawnTimerPhase = -1;
   if (!inControlCenter) {
     refreshFace();
     scheduleNextBlink();
@@ -1770,8 +1806,6 @@ bool extractJsonBoolValue(const String &body, const String &key, bool fallback) 
 const char *SENT_DIR = "/sent";
 
 const unsigned long UPLOAD_HTTP_TIMEOUT_MS = 300000;
-
-unsigned long uploadsCompleted = 0;
 
 const int MAX_SKIPPED = 8;
 String skippedFiles[MAX_SKIPPED];
@@ -1968,7 +2002,6 @@ bool uploadRecording(const String &name) {
   }
 
   Serial.printf("upload: %s done, moved to %s\n", name.c_str(), SENT_DIR);
-  uploadsCompleted++;
   return true;
 }
 
@@ -2125,7 +2158,7 @@ void controlPanelTick() {
     }
   }
   if (changed && inControlCenter)
-    drawControlCenter(false);
+    drawControlCenter();
 }
 
 void syncApplyTick() {
@@ -2143,7 +2176,7 @@ void syncApplyTick() {
   if (isSynced != deviceSynced) {
     isSynced = deviceSynced;
     if (inControlCenter)
-      drawControlCenter(false);
+      drawControlCenter();
   }
   String plannerBody;
   if (syncMutex && xSemaphoreTake(syncMutex, 0) == pdTRUE) {
@@ -2619,6 +2652,7 @@ void setup() {
       delay(1000);
   }
   canvas->setRotation(SCREEN_ROTATION);
+  faceTransfer = (uint16_t *)ps_malloc(StudyBotFace::Width * StudyBotFace::Height * sizeof(uint16_t));
   gfx->setBrightness((brightnessPercent * 220 + 50) / 100);
 
   randomSeed(esp_random());
@@ -2778,14 +2812,14 @@ void loop() {
 
     }
 
-    int arcDeg = (timerTotalSec > 0) ? (int)(65535.0f * remainingF / timerTotalSec) : 0;
+    int timerPhase = (timerTotalSec > 0) ? (int)(65535.0f * remainingF / timerTotalSec) : 0;
     bool digitsChanged = (timerRemainingSec != lastDrawnTimerSec);
-    bool arcMoved = (arcDeg != lastDrawnArcDeg);
+    bool arcMoved = (timerPhase != lastDrawnTimerPhase);
     bool rateOk = (now - lastTimerDrawMs >= 80);
 
     if (digitsChanged || (arcMoved && rateOk)) {
       lastDrawnTimerSec = timerRemainingSec;
-      lastDrawnArcDeg = arcDeg;
+      lastDrawnTimerPhase = timerPhase;
       lastTimerDrawMs = now;
       if (!inControlCenter && (uiPage == UI_FACE || (uiPage == UI_LOCAL_TIMER && timerIsLocal)))
         drawTimerScreen(remainingF);
@@ -2812,13 +2846,13 @@ void loop() {
       return;
     } else if (elapsed < 180) {
       float t = StudyBotFace::ease(elapsed / 180.0f);
-      drawFace(IDLE_OPENNESS + (WIDE_OPENNESS - IDLE_OPENNESS) * t, false);
+      drawFace(IDLE_OPENNESS + (WIDE_OPENNESS - IDLE_OPENNESS) * t, false, StudyBotFace::Frame::Reaction);
     } else if (elapsed < 1400) {
       float t = StudyBotFace::ease((elapsed - 180) / 200.0f);
-      drawFace(WIDE_OPENNESS + (SQUINT_OPENNESS - WIDE_OPENNESS) * t, true);
+      drawFace(WIDE_OPENNESS + (SQUINT_OPENNESS - WIDE_OPENNESS) * t, true, StudyBotFace::Frame::Reaction);
     } else {
       float t = StudyBotFace::ease((elapsed - 1400) / (float)(REACTION_DURATION_MS - 1400));
-      drawFace(SQUINT_OPENNESS + (IDLE_OPENNESS - SQUINT_OPENNESS) * t, false);
+      drawFace(SQUINT_OPENNESS + (IDLE_OPENNESS - SQUINT_OPENNESS) * t, false, StudyBotFace::Frame::Reaction);
     }
 
     lastBlinkDrawMs = now;

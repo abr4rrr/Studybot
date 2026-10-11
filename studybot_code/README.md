@@ -39,7 +39,12 @@ red means 15% or less. With USB power and no battery, it shows `USB`.
 An unavailable gauge or invalid percentage shows `--%` rather than a guessed level.
 
 Eyes use antialiased edges and eased, 280-millisecond blinks, with animation
-frames scheduled every 16 milliseconds. The running timer ring has a
+frames scheduled every 16 milliseconds. Solid eye areas are filled as spans;
+only curved edges need per-pixel coverage calculations. Blinks transfer just
+the eye region, while zap animations also include the sparkles. Static battery
+and recording indicators stay in place. Partial display regions follow the even
+coordinate alignment used in the [manufacturer's example](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.75/blob/main/examples/arduino/08_ES8311/08_ES8311.ino).
+The running timer ring has a
 124-pixel radius; the existing button sizes and touch targets are unchanged.
 
 Keep the current upright face orientation, with the SD-card slot at the top:
