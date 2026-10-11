@@ -31,11 +31,19 @@
   @media (max-width: 520px) { .setup { grid-template-columns: 1fr; } }
 
   .session-note { font-size: 13px; color: var(--ink-2); margin-top: 18px; min-height: 20px; }
+  .focus-option { margin: 18px 0 12px; text-align: left; font-size: 13px; }
+  .focus-option label { display: flex; align-items: center; gap: 9px; color: var(--ink); cursor: pointer; }
+  .focus-option input { width: 16px; height: 16px; accent-color: var(--blue); }
+  .focus-option p { margin: 5px 0 0 25px; font-size: 12px; color: var(--ink-2); }
+  .focus-notice { margin: 16px auto 0; max-width: 360px; font-size: 13px; color: var(--ink-2); }
+  .focus-notice p { margin: 0 0 8px; }
+  [hidden] { display: none !important; }
 
   /* Immersive mode: hide everything but the dial */
   body.zen .nav, body.zen .footer, body.zen .zen-hide { display: none; }
   body.zen .timer-card { border: none; box-shadow: none; background: transparent; max-width: 640px; }
   body.zen { background: var(--paper); }
+  body.zen .focus-wrap { min-height: 100vh; padding: 24px 0 70px; }
 
   .zen-toggle { position: fixed; bottom: 20px; right: 20px; z-index: 60; }
 
@@ -76,6 +84,16 @@
       <div class="session-note" id="note"></div>
       <div class="tiny muted" id="robot-mirror" style="margin-top:6px; min-height:16px;"></div>
 
+      <div class="focus-notice" id="focus-notice" hidden>
+        <p id="focus-status" role="status" aria-live="polite"></p>
+        <button class="btn btn-ghost btn-sm" id="return-focus-btn" hidden>Return to fullscreen</button>
+      </div>
+
+      <div class="focus-option zen-hide">
+        <label for="focus-enabled"><input type="checkbox" id="focus-enabled" checked>Use focus view when I start</label>
+        <p>A fullscreen timer with a reminder after switching away. You can exit at any time.</p>
+      </div>
+
       <div class="setup zen-hide" id="setup">
         <div>
           <label for="f-subject">Subject</label>
@@ -103,7 +121,7 @@
   </div>
 </div>
 
-<button class="btn btn-ghost btn-sm zen-toggle" id="zen-btn">Zen</button>
+<button class="btn btn-ghost btn-sm zen-toggle" id="zen-btn">Focus view</button>
 {% endblock %}
 
 {% block scripts %}

@@ -6,6 +6,53 @@ let commandQueue = Promise.resolve();
 let pendingCommands = 0;
 let polling = false;
 let resetVersion = 0;
+const focusView = {active: false, away: false};
+function focusMessage(text) {
+  $('focus-status').textContent = text;
+  $('focus-notice').hidden = !text;
+  $('return-focus-btn').hidden = !text || !document.documentElement.requestFullscreen || !!document.fullscreenElement;
+}
+async function enterFocusView() {
+  focusView.active = true;
+  focusView.away = false;
+  document.body.classList.add('zen');
+  $('zen-btn').textContent = 'Exit focus view';
+  focusMessage('');
+  try {
+    if (!document.fullscreenElement) {
+      if (!document.documentElement.requestFullscreen) throw new Error('fullscreen unavailable');
+      await document.documentElement.requestFullscreen();
+    }
+  } catch (e) {
+    if (focusView.active) focusMessage('Focus view is on. You can continue using the timer here.');
+  }
+  // Stop or Reset can be pressed while the browser is opening fullscreen.
+  if (!focusView.active && document.fullscreenElement) {
+    try { await document.exitFullscreen(); } catch (e) {}
+  }
+}
+function leaveFocusView() {
+  focusView.active = false;
+  focusView.away = false;
+  document.body.classList.remove('zen');
+  $('zen-btn').textContent = 'Focus view';
+  focusMessage('');
+  if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+}
+document.addEventListener('visibilitychange', () => {
+  if (!focusView.active || state.phase !== 'work') return;
+  if (document.hidden) focusView.away = true;
+  else if (focusView.away) {
+    focusView.away = false;
+    focusMessage('Welcome back. Your timer kept running. Ready to focus again?');
+    render();
+  }
+});
+document.addEventListener('fullscreenchange', () => {
+  if (!focusView.active) return;
+  if (document.fullscreenElement) focusMessage('');
+  else if (!document.hidden) focusMessage('Your timer is still running. Return to focus view when you are ready.');
+});
 function mirrorNote(text) { $('robot-mirror').textContent = text; }
 function queueCommand(fn) {
   pendingCommands++;
@@ -84,6 +131,7 @@ async function finishPhase(ranOut, remotelyStopped = false) {
   const subject = $('f-subject').value.trim() || null;
   const taskId = $('f-task').value ? Number($('f-task').value) : null;
   state.phase = 'idle';
+  leaveFocusView();
   state.startedAt = null;
   state.serverSaved = false;
   state.durationMs = (wasWork && ranOut ? breakMinutes() : workMinutes()) * 60000;
@@ -134,19 +182,24 @@ async function pollTimer() {
   } catch (e) { /* Keep the local clock through a temporary connection loss. */ }
   finally { polling = false; }
 }
-$('start-btn').addEventListener('click', () => { beginPhase('work', workMinutes()); $('note').textContent = ''; });
+$('start-btn').addEventListener('click', () => {
+  if ($('focus-enabled').checked) enterFocusView();
+  beginPhase('work', workMinutes()); $('note').textContent = '';
+});
 $('stop-btn').addEventListener('click', () => finishPhase(false));
 $('reset-btn').addEventListener('click', () => {
   resetVersion++;
   const sessionId = state.sessionId;
   state.phase = 'idle'; state.startedAt = null; state.serverSaved = false;
+  leaveFocusView();
   state.durationMs = workMinutes() * 60000;
   $('note').textContent = '';
   stopRobotTimer(sessionId);
   render();
 });
 $('f-work').addEventListener('change', () => { if (state.phase === 'idle') { state.durationMs = workMinutes() * 60000; render(); } });
-$('zen-btn').addEventListener('click', () => { document.body.classList.toggle('zen'); $('zen-btn').textContent = document.body.classList.contains('zen') ? 'Exit' : 'Zen'; });
+$('zen-btn').addEventListener('click', () => { if (focusView.active) leaveFocusView(); else enterFocusView(); });
+$('return-focus-btn').addEventListener('click', enterFocusView);
 window.addEventListener('beforeunload', e => { if (state.phase === 'work' || pendingCommands) { e.preventDefault(); e.returnValue = ''; } });
 async function loadTaskOptions() {
   try {
