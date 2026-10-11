@@ -1,5 +1,7 @@
 #include "Arduino_GFX_Library.h"
 #include "StudyBotInput.h"
+#include "StudyBotFace.h"
+#include "StudyBotPower.h"
 #include "StudyBotRecording.h"
 #include "StudyBotTimerAssets.h"
 #include "TouchDrvCST.hpp"
@@ -42,15 +44,7 @@
 #define I2S_MIC_MCLK 42
 #define ES7210_I2C_ADDR 0x40
 
-#define I2S_SPK_DOUT 8
 #define SPK_ENABLE_PIN 46
-#define ES8311_I2C_ADDR 0x18
-
-#define I2S_SPK_MCLK 16
-
-#define SOUND_ENABLED 1
-
-#define MOTIVATION_INTERVAL_SEC 600
 
 #define SD_MOSI 1
 #define SD_SCK 2
@@ -78,10 +72,6 @@ const uint16_t SLEEPY_EYE_COLOR = RGB565(205, 205, 215);
 const uint16_t ANGRY_EYE_FILL = RGB565(250, 195, 35);
 const uint16_t ANGRY_EYE_BORDER = RGB565(195, 120, 15);
 const uint16_t URGENT_EYE_COLOR = RGB565(70, 180, 255);
-
-const uint16_t BUBBLE_FILL_COLOR = RGB565(180, 220, 245);
-const uint16_t BUBBLE_BORDER_COLOR = RGB565(90, 130, 160);
-const uint16_t BUBBLE_HIGHLIGHT_COLOR = RGB565(230, 245, 252);
 
 const unsigned long REACTION_DURATION_MS = 1600;
 
@@ -141,9 +131,6 @@ bool timerActive = false;
 long timerRemainingSec = 0;
 long timerTotalSec = 0;
 
-long lastMotivationMilestone = 0;
-
-unsigned long nextSnoreMs = 0;
 String timerLabel = "FOCUS";
 unsigned long timerLastTickMs = 0;
 int lastDrawnTimerSec = -1;
@@ -199,7 +186,9 @@ bool wifiEnabled = true;
 bool brightnessDragging = false;
 bool controlSyncPending = false, controlSyncFailed = false;
 unsigned long controlSyncRequestedAt = 0;
-uint8_t soundLevel = 2;
+StudyBotPower::State batteryState;
+unsigned long lastBatteryReadMs = 0;
+void drawBatteryStatus();
 bool isSynced = false;
 TaskHandle_t syncTaskHandle = nullptr;
 
@@ -351,177 +340,6 @@ void writeWavHeaderPlaceholder(File &f) {
   f.write(header, 44);
 }
 
-#if SOUND_ENABLED
-bool es8311Ready = false;
-
-bool es8311WriteReg(uint8_t reg, uint8_t val) {
-  Wire.beginTransmission(ES8311_I2C_ADDR);
-  Wire.write(reg);
-  Wire.write(val);
-  return Wire.endTransmission() == 0;
-}
-
-bool es8311Init() {
-  bool ok = true;
-  ok &= es8311WriteReg(0x00, 0x1F);
-  delay(20);
-  ok &= es8311WriteReg(0x00, 0x00);
-  delay(10);
-
-  ok &= es8311WriteReg(0x01, 0x30);
-  ok &= es8311WriteReg(0x02, 0x00);
-
-  ok &= es8311WriteReg(0x03, 0x10);
-  ok &= es8311WriteReg(0x04, 0x20);
-  ok &= es8311WriteReg(0x05, 0x00);
-  ok &= es8311WriteReg(0x06, 0x04);
-  ok &= es8311WriteReg(0x07, 0x00);
-  ok &= es8311WriteReg(0x08, 0xFF);
-
-  ok &= es8311WriteReg(0x09, 0x0C);
-  ok &= es8311WriteReg(0x0A, 0x0C);
-  ok &= es8311WriteReg(0x0B, 0x00);
-  ok &= es8311WriteReg(0x0C, 0x00);
-
-  ok &= es8311WriteReg(0x10, 0x1F);
-  ok &= es8311WriteReg(0x11, 0x7F);
-
-  ok &= es8311WriteReg(0x0D, 0x01);
-  ok &= es8311WriteReg(0x0E, 0x02);
-  ok &= es8311WriteReg(0x12, 0x00);
-  ok &= es8311WriteReg(0x13, 0x10);
-  ok &= es8311WriteReg(0x14, 0x1A);
-  ok &= es8311WriteReg(0x1C, 0x6A);
-
-  ok &= es8311WriteReg(0x31, 0x00);
-
-  ok &= es8311WriteReg(0x32, 0xBF);
-  ok &= es8311WriteReg(0x37, 0x08);
-
-  ok &= es8311WriteReg(0x44, 0x00);
-  ok &= es8311WriteReg(0x45, 0x00);
-
-  ok &= es8311WriteReg(0x00, 0x80);
-  delay(10);
-  return ok;
-}
-
-bool i2sInSpeakerMode = false;
-
-bool i2sSetSpeakerMode() {
-  if (i2sInSpeakerMode)
-    return true;
-  micI2S.end();
-  micI2S.setPins(I2S_MIC_BCLK, I2S_MIC_WS, I2S_SPK_DOUT, -1, I2S_SPK_MCLK);
-  bool ok =
-      micI2S.begin(I2S_MODE_STD, REC_SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
-  i2sInSpeakerMode = ok;
-  if (!ok)
-    Serial.println("I2S switch to speaker mode failed.");
-  return ok;
-}
-
-bool i2sSetMicMode() {
-  micI2S.end();
-  micI2S.setPins(I2S_MIC_BCLK, I2S_MIC_WS, -1, I2S_MIC_DIN, I2S_MIC_MCLK);
-  bool ok =
-      micI2S.begin(I2S_MODE_STD, REC_SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO);
-  i2sInSpeakerMode = false;
-  if (!ok)
-    Serial.println("I2S switch back to mic mode FAILED -- recording will not work until reboot.");
-  return ok;
-}
-
-uint8_t soundLevelToDacVolume() {
-  switch (soundLevel) {
-  case 1:
-    return 0x80;
-  case 2:
-    return 0xC8;
-  default:
-    return 0x00;
-  }
-}
-
-void playTone(uint16_t freqHz, uint16_t durationMs, uint8_t volumeScale = 255) {
-  if (!es8311Ready || soundLevel == 0)
-    return;
-
-  if (isRecording)
-    return;
-
-  if (!i2sSetSpeakerMode()) {
-    i2sSetMicMode();
-    return;
-  }
-
-  es8311WriteReg(0x00, 0x80);
-  delay(5);
-
-  es8311WriteReg(0x32, soundLevelToDacVolume());
-  digitalWrite(SPK_ENABLE_PIN, HIGH);
-  delay(2);
-
-  const uint32_t totalSamples = (uint32_t)REC_SAMPLE_RATE * durationMs / 1000;
-  const uint32_t rampSamples = REC_SAMPLE_RATE * 8 / 1000;
-  static int16_t chunk[256];
-  uint32_t written = 0;
-
-  while (written < totalSamples) {
-    uint32_t n = totalSamples - written;
-    if (n > 256)
-      n = 256;
-    for (uint32_t i = 0; i < n; i++) {
-      uint32_t s = written + i;
-      float amplitude = 1.0f;
-      if (s < rampSamples)
-        amplitude = (float)s / rampSamples;
-      else if (s > totalSamples - rampSamples)
-        amplitude = (float)(totalSamples - s) / rampSamples;
-      float sample = sinf(2.0f * PI * freqHz * (float)s / REC_SAMPLE_RATE);
-      chunk[i] = (int16_t)(sample * amplitude * 9000.0f * (volumeScale / 255.0f));
-    }
-    size_t want = n * sizeof(int16_t);
-
-    micI2S.write((uint8_t *)chunk, want);
-    written += n;
-  }
-
-  delay(8);
-  digitalWrite(SPK_ENABLE_PIN, LOW);
-
-  i2sSetMicMode();
-}
-
-void playRecordStartSound() {
-  playTone(880, 90);
-  playTone(1320, 130);
-}
-
-void playRecordStopSound() {
-  playTone(1320, 90);
-  playTone(880, 130);
-}
-
-void playSnoreSound() {
-  playTone(180, 420, 70);
-  playTone(140, 260, 45);
-}
-
-void playMotivationSound() {
-  playTone(660, 110);
-  playTone(880, 110);
-  playTone(1100, 180);
-}
-#else
-
-void playTone(uint16_t freqHz, uint16_t durationMs, uint8_t volumeScale = 255) {}
-void playRecordStartSound() {}
-void playRecordStopSound() {}
-void playSnoreSound() {}
-void playMotivationSound() {}
-#endif
-
 bool initAudioHardware() {
   bool codecOk = es7210Init();
   if (!codecOk) {
@@ -534,22 +352,6 @@ bool initAudioHardware() {
   if (!i2sOk) {
     Serial.println("I2S mic init failed.");
   }
-
-#if SOUND_ENABLED
-
-  pinMode(SPK_ENABLE_PIN, OUTPUT);
-  digitalWrite(SPK_ENABLE_PIN, LOW);
-
-  bool switched = i2sSetSpeakerMode();
-  es8311Ready = switched && es8311Init();
-  i2sSetMicMode();
-  if (!es8311Ready) {
-
-    Serial.println("ES8311 speaker codec init failed -- sounds disabled, recording unaffected.");
-  } else {
-    Serial.println("ES8311 speaker codec ready.");
-  }
-#endif
 
   sdSPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
 
@@ -597,6 +399,7 @@ void flushFrame() {
       (uiPage == UI_FACE || (uiPage == UI_LOCAL_TIMER && timerIsLocal && timerActive))) {
     canvas->fillCircle(233, 88, 10, RGB565(238, 74, 99));
   }
+  drawBatteryStatus();
   canvas->flush();
 }
 
@@ -608,7 +411,6 @@ bool startRecording() {
     return false;
   }
 
-  playRecordStartSound();
   String path = nextRecordingFilename();
   recordingFile = SD.open(path, FILE_WRITE);
   if (!recordingFile) {
@@ -653,7 +455,6 @@ void stopRecording(const char *source) {
   Serial.printf(" bytes; %s)\n", source);
   refreshFace();
 
-  playRecordStopSound();
 }
 
 void recordingTick() {
@@ -793,7 +594,11 @@ void handleStatus() {
   json += "\"brightness_level\":" + String(brightnessLevel) + ",";
   json += "\"brightness_percent\":" + String(brightnessPercent) + ",";
   json += "\"wifi_enabled\":" + String(wifiEnabled ? "true" : "false") + ",";
-  json += "\"sound_level\":" + String(soundLevel) + ",";
+  json += "\"battery_available\":" + String(batteryState.available ? "true" : "false") + ",";
+  json += "\"battery_connected\":" + String(batteryState.connected ? "true" : "false") + ",";
+  json += "\"battery_percent\":" + (batteryState.percent >= 0 ? String(batteryState.percent) : String("null")) + ",";
+  json += "\"battery_charging\":" + String(batteryState.charging ? "true" : "false") + ",";
+  json += "\"usb_power\":" + String(batteryState.usb ? "true" : "false") + ",";
   json += "\"synced\":" + String(isSynced ? "true" : "false") + ",";
   json += "\"planner_loaded\":" + String(plannerEverLoaded ? "true" : "false") + ",";
   json += "\"planner_items\":" + String(plannerItems.size()) + ",";
@@ -1400,17 +1205,58 @@ void toggleControlCenter() {
   }
 }
 
-void drawEye(int16_t cx, int16_t cy, int16_t openness) {
-  canvas->fillCircle(cx, cy, EYE_RADIUS, eyeColor);
-  canvas->fillCircle(cx, cy - openness, EYE_RADIUS, BG_COLOR);
+void facePixel(int x, int y, uint16_t color, uint8_t alpha) {
+  if (!alpha || x < 0 || x >= LCD_WIDTH || y < 0 || y >= LCD_HEIGHT)
+    return;
+  uint16_t *frame = canvas->getFramebuffer();
+  int index = timerFrameIndex(x, y);
+  frame[index] = alpha == 255 ? color : timerBlend(color, frame[index], alpha);
+}
+
+void drawSoftCapsule(float cx, float cy, float width, float height, uint16_t color) {
+  float radius = min(width, height) * 0.5f;
+  float straightX = width * 0.5f - radius, straightY = height * 0.5f - radius;
+  for (int y = floorf(cy - height * 0.5f - 1); y <= ceilf(cy + height * 0.5f + 1); y++) {
+    float dy = max(0.0f, fabsf(y + 0.5f - cy) - straightY);
+    for (int x = floorf(cx - width * 0.5f - 1); x <= ceilf(cx + width * 0.5f + 1); x++) {
+      float dx = max(0.0f, fabsf(x + 0.5f - cx) - straightX);
+      facePixel(x, y, color, StudyBotFace::circleCoverage(dx * dx + dy * dy, radius));
+    }
+  }
+}
+
+void drawSoftEllipse(float cx, float cy, float rx, float ry, uint16_t color, bool lowerHalf) {
+  float edgeRadius = min(rx, ry);
+  int firstY = lowerHalf ? floorf(cy) : floorf(cy - ry - 1);
+  for (int y = firstY; y <= ceilf(cy + ry + 1); y++) {
+    float dy = (y + 0.5f - cy) / ry;
+    for (int x = floorf(cx - rx - 1); x <= ceilf(cx + rx + 1); x++) {
+      float dx = (x + 0.5f - cx) / rx;
+      facePixel(x, y, color, StudyBotFace::circleCoverage((dx * dx + dy * dy) * edgeRadius * edgeRadius, edgeRadius));
+    }
+  }
+}
+
+void drawEye(int16_t cx, int16_t cy, float openness) {
+  for (int y = cy - EYE_RADIUS - 1; y <= cy + EYE_RADIUS + 1; y++) {
+    float dy = y + 0.5f - cy, lidY = dy + openness;
+    for (int x = cx - EYE_RADIUS - 1; x <= cx + EYE_RADIUS + 1; x++) {
+      float dx = x + 0.5f - cx;
+      uint8_t outer = StudyBotFace::circleCoverage(dx * dx + dy * dy, EYE_RADIUS);
+      if (!outer)
+        continue;
+      uint8_t lid = StudyBotFace::circleCoverage(dx * dx + lidY * lidY, EYE_RADIUS);
+      facePixel(x, y, eyeColor, ((uint16_t)outer * (255 - lid)) / 255);
+    }
+  }
 }
 
 void drawSparkle(int16_t x, int16_t y, int16_t size) {
-  canvas->drawFastHLine(x - size, y, size * 2 + 1, eyeColor);
-  canvas->drawFastVLine(x, y - size, size * 2 + 1, eyeColor);
+  timerLine(x - size, y, x + size, y, 0.8f, eyeColor);
+  timerLine(x, y - size, x, y + size, 0.8f, eyeColor);
 }
 
-void drawFace(int16_t openness, bool sparkles) {
+void drawFace(float openness, bool sparkles) {
   canvas->fillScreen(BG_COLOR);
 
   int16_t leftX = LCD_WIDTH / 2 - EYE_OFFSET_X;
@@ -1431,62 +1277,20 @@ void drawFace(int16_t openness, bool sparkles) {
   flushFrame();
 }
 
-void drawSleepyEye(int16_t cx, int16_t cy, float scale, int16_t xOffset) {
-  int16_t barW = (int16_t)(EYE_RADIUS * 1.7f * scale);
-  int16_t barH = (int16_t)(26 * scale);
-  if (barH < 2)
-    barH = 2;
-  int16_t drawCx = cx + xOffset;
-  canvas->fillRoundRect(drawCx - barW / 2, cy - barH / 2, barW, barH, barH / 2, SLEEPY_EYE_COLOR);
+void drawSleepyEye(int16_t cx, int16_t cy, float scale, float xOffset, float closure = 0) {
+  drawSoftCapsule(cx + xOffset, cy, EYE_RADIUS * 1.7f * scale,
+                  max(4.0f, 26.0f * scale * (1.0f - 0.85f * closure)), SLEEPY_EYE_COLOR);
 }
 
-void drawAngryEye(int16_t cx, int16_t cy, float scale, int16_t xOffset) {
-  int16_t r = (int16_t)(EYE_RADIUS * scale);
-  int16_t drawCx = cx + xOffset;
-  canvas->fillCircle(drawCx, cy, r, ANGRY_EYE_BORDER);
-  canvas->fillCircle(drawCx, cy, r - 5, ANGRY_EYE_FILL);
-  canvas->fillRect(drawCx - r - 2, cy - r - 2, (r + 2) * 2, r + 2, BG_COLOR);
+void drawAngryEye(int16_t cx, int16_t cy, float scale, float xOffset, float closure = 0) {
+  float radius = EYE_RADIUS * scale, height = radius * (1.0f - 0.85f * closure);
+  drawSoftEllipse(cx + xOffset, cy, radius, height, ANGRY_EYE_BORDER, true);
+  drawSoftEllipse(cx + xOffset, cy, radius - 5, max(2.0f, height - 5), ANGRY_EYE_FILL, true);
 }
 
 void drawUrgentEye(int16_t cx, int16_t cy, float scale, float widthFactor) {
-  int16_t h = (int16_t)(2 * EYE_RADIUS * scale);
-  int16_t w = (int16_t)(h * widthFactor);
-  if (w < 6)
-    w = 6;
-  int16_t radius = min(w, h) / 2;
-  canvas->fillRoundRect(cx - w / 2, cy - h / 2, w, h, radius, URGENT_EYE_COLOR);
-}
-
-void drawTeardrop(int16_t cx, int16_t cy, int16_t rr, uint16_t color) {
-  if (rr < 2)
-    return;
-  canvas->fillCircle(cx, cy, rr, color);
-  float baseAngle1 = 190.0f * DEG_TO_RAD;
-  float baseAngle2 = 250.0f * DEG_TO_RAD;
-  float tipAngle = 220.0f * DEG_TO_RAD;
-  int16_t b1x = cx + (int16_t)(rr * cos(baseAngle1));
-  int16_t b1y = cy + (int16_t)(rr * sin(baseAngle1));
-  int16_t b2x = cx + (int16_t)(rr * cos(baseAngle2));
-  int16_t b2y = cy + (int16_t)(rr * sin(baseAngle2));
-  int16_t tipX = cx + (int16_t)(rr * 2.0f * cos(tipAngle));
-  int16_t tipY = cy + (int16_t)(rr * 2.0f * sin(tipAngle));
-  canvas->fillTriangle(b1x, b1y, b2x, b2y, tipX, tipY, color);
-}
-
-void drawSnoreBubble(int16_t cx, int16_t cy, float growT) {
-  if (growT <= 0.03f)
-    return;
-  const float maxRadius = 26.0f;
-  int16_t r = (int16_t)(maxRadius * growT);
-  if (r < 2)
-    return;
-
-  drawTeardrop(cx, cy, r + 2, BUBBLE_BORDER_COLOR);
-  drawTeardrop(cx, cy, r, BUBBLE_FILL_COLOR);
-
-  if (r > 6) {
-    canvas->fillCircle(cx + r / 3, cy - r / 4, max(2, r / 5), BUBBLE_HIGHLIGHT_COLOR);
-  }
+  float height = 2 * EYE_RADIUS * scale;
+  drawSoftCapsule(cx, cy, max(6.0f, height * widthFactor), height, URGENT_EYE_COLOR);
 }
 
 void drawStyledFace(EyeMode m, float scale) {
@@ -1614,6 +1418,48 @@ void timerText(const char *text, int centerX, int baseline, const TimerGlyph *gl
     cursor += glyph->advance * scale;
   }
 }
+void drawBatteryStatus() {
+  uint16_t color = batteryState.charging ? RGB565(103, 218, 155)
+                   : batteryState.percent >= 0 && batteryState.percent <= 15
+                       ? RGB565(238, 74, 99) : RGB565(155, 155, 163);
+  canvas->fillRect(184, 20, 105, 19, BG_COLOR);
+  canvas->fillRoundRect(194, 24, 28, 14, 3, color);
+  canvas->fillRoundRect(196, 26, 24, 10, 1, BG_COLOR);
+  canvas->fillRoundRect(222, 28, 3, 6, 1, color);
+  if (batteryState.percent > 0) {
+    int width = max(1, (20 * batteryState.percent + 50) / 100);
+    canvas->fillRoundRect(198, 28, width, 6, 1, color);
+  }
+  if (batteryState.charging) {
+    timerLine(212, 26, 207, 31, 0.8f, RGB565_WHITE);
+    timerLine(207, 31, 213, 31, 0.8f, RGB565_WHITE);
+    timerLine(213, 31, 208, 36, 0.8f, RGB565_WHITE);
+  }
+  String label = batteryState.percent >= 0 ? String(batteryState.percent) + "%"
+                 : batteryState.available && !batteryState.connected && batteryState.usb
+                     ? "USB" : "--%";
+  timerText(label.c_str(), 234, 37, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph),
+            color, 50, false);
+}
+
+void batteryTick(unsigned long now) {
+  if (now - lastBatteryReadMs < 5000)
+    return;
+  lastBatteryReadMs = now;
+  StudyBotPower::State updated = StudyBotPower::read(Wire);
+  if (updated == batteryState)
+    return;
+  batteryState = updated;
+  if (isReacting || isBlinking)
+    return; // The next animation frame includes the updated status.
+  if (inControlCenter)
+    drawControlCenter(false);
+  else if (uiPage == UI_FACE)
+    refreshFace();
+  else
+    drawCurrentApp();
+}
+
 void drawTimerScreen(float remainingF) {
   canvas->fillScreen(BG_COLOR);
   long remaining = timerRemainingSec < 0 ? 0 : timerRemainingSec;
@@ -1628,8 +1474,9 @@ void drawTimerScreen(float remainingF) {
   }
   if (fraction > 0 && fraction < 1) {
     float angle = -PI / 2 + 2 * PI * fraction;
-    timerCircle(233, 42, 3, TIMER_ARC_COLOR);
-    timerCircle(233 + 132 * cosf(angle), 174 + 132 * sinf(angle), 3, TIMER_ARC_COLOR);
+    timerCircle(timerRingX, timerRingY - timerRingRadius, 3, TIMER_ARC_COLOR);
+    timerCircle(timerRingX + timerRingRadius * cosf(angle),
+                timerRingY + timerRingRadius * sinf(angle), 3, TIMER_ARC_COLOR);
   }
   char clock[12];
   snprintf(clock, sizeof(clock), "%02ld:%02ld", remaining / 60, remaining % 60);
@@ -1669,36 +1516,27 @@ void refreshFace() {
 }
 
 void drawIdleAnimation(unsigned long elapsed) {
-  unsigned long duration = currentMode == MODE_RELAXED ? 900 : 300;
-  if (elapsed >= duration) {
+  if (elapsed >= StudyBotFace::BlinkDurationMs) {
     refreshFace();
     scheduleNextBlink();
     return;
   }
-  float closure = elapsed < 100   ? elapsed / 100.0f
-                  : elapsed < 150 ? 1.0f
-                                  : 1.0f - (elapsed - 150) / 150.0f;
+  float closure = StudyBotFace::blinkClosure(elapsed);
   if (currentMode == MODE_SLEEPY) {
-    drawFace(lerp(IDLE_OPENNESS, BLINK_OPENNESS, closure), false);
+    drawFace(IDLE_OPENNESS + (BLINK_OPENNESS - IDLE_OPENNESS) * closure, false);
     return;
   }
-  int16_t leftX = LCD_WIDTH / 2 - EYE_OFFSET_X;
-  int16_t rightX = LCD_WIDTH / 2 + EYE_OFFSET_X;
-  const int16_t offsets[] = {10, -10, 6, -6, 0};
   canvas->fillScreen(BG_COLOR);
+  int16_t leftX = LCD_WIDTH / 2 - EYE_OFFSET_X, rightX = LCD_WIDTH / 2 + EYE_OFFSET_X;
   if (currentMode == MODE_URGENT) {
     drawUrgentEye(leftX, EYE_CENTER_Y, 1.0f, 1.0f - 0.7f * closure);
     drawUrgentEye(rightX, EYE_CENTER_Y, 1.0f, 1.0f - 0.7f * closure);
   } else if (currentMode == MODE_ANGRY) {
-    int16_t offset = offsets[elapsed / 60];
-    drawAngryEye(leftX, EYE_CENTER_Y, 1.0f, offset);
-    drawAngryEye(rightX, EYE_CENTER_Y, 1.0f, offset);
+    drawAngryEye(leftX, EYE_CENTER_Y, 1.0f, 0, closure);
+    drawAngryEye(rightX, EYE_CENTER_Y, 1.0f, 0, closure);
   } else {
-    int16_t offset = elapsed >= 600 ? offsets[(elapsed - 600) / 60] : 0;
-    drawSleepyEye(leftX, EYE_CENTER_Y, 1.0f, offset);
-    drawSleepyEye(rightX, EYE_CENTER_Y, 1.0f, offset);
-    if (elapsed < 520)
-      drawSnoreBubble(LCD_WIDTH / 2 + 40, EYE_CENTER_Y + 90, min(1.0f, elapsed / 400.0f));
+    drawSleepyEye(leftX, EYE_CENTER_Y, 1.0f, 0, closure);
+    drawSleepyEye(rightX, EYE_CENTER_Y, 1.0f, 0, closure);
   }
   flushFrame();
 }
@@ -1777,11 +1615,6 @@ bool applyEyeMode(const String &value) {
 }
 
 void applyTimerState(long remaining, long total, const String &label) {
-
-  if (!timerActive) {
-    long alreadyElapsed = total - remaining;
-    lastMotivationMilestone = alreadyElapsed > 0 ? alreadyElapsed / MOTIVATION_INTERVAL_SEC : 0;
-  }
 
   timerActive = true;
   timerRemainingSec = remaining;
@@ -2736,6 +2569,8 @@ void appUiTick() {
 }
 
 void setup() {
+  pinMode(SPK_ENABLE_PIN, OUTPUT);
+  digitalWrite(SPK_ENABLE_PIN, LOW);
   Serial.begin(115200);
   delay(200);
   Serial.printf("Reset reason: %d\n", (int)esp_reset_reason());
@@ -2749,6 +2584,8 @@ void setup() {
   Serial.printf("Restored eye mode: %s\n", modeName(currentMode));
 
   Wire.begin(IIC_SDA, IIC_SCL);
+  batteryState = StudyBotPower::read(Wire);
+  lastBatteryReadMs = millis();
 
   pinMode(TP_RESET, OUTPUT);
   digitalWrite(TP_RESET, LOW);
@@ -2774,8 +2611,6 @@ void setup() {
     Serial.println(
         "Audio hardware not fully ready -- eyes will still work, but recording may not.");
   }
-
-  playTone(1046, 120);
 
   if (!canvas->begin()) {
     Serial.println(
@@ -2835,26 +2670,6 @@ void setup() {
   startSyncTask();
 }
 
-void snoreTick() {
-  unsigned long now = millis();
-
-  if (isRecording || timerActive || isReacting || inControlCenter || uiPage != UI_FACE ||
-      touchTracker.active() || currentMode != MODE_RELAXED || soundLevel == 0) {
-    nextSnoreMs = 0;
-    return;
-  }
-
-  if (nextSnoreMs == 0) {
-    nextSnoreMs = now + random(25000, 45000);
-    return;
-  }
-
-  if (now >= nextSnoreMs) {
-    playSnoreSound();
-    nextSnoreMs = now + random(25000, 45000);
-  }
-}
-
 void handleTouchInput(unsigned long now) {
   bool present = false;
   int16_t x = 0, y = 0;
@@ -2911,7 +2726,6 @@ void handleTouchInput(unsigned long now) {
 void loop() {
   handleRecordButton();
   recordingTick();
-  snoreTick();
 
   syncApplyTick();
   controlPanelTick();
@@ -2946,6 +2760,7 @@ void loop() {
 
   now = millis();
   appUiTick();
+  batteryTick(now);
 
   if (timerActive) {
     unsigned long sinceTick = timerPaused ? 0 : now - timerLastTickMs;
@@ -2961,12 +2776,6 @@ void loop() {
       if (timerRemainingSec < 0)
         timerRemainingSec = 0;
 
-      long elapsed = timerTotalSec - timerRemainingSec;
-      long milestone = elapsed / MOTIVATION_INTERVAL_SEC;
-      if (milestone > lastMotivationMilestone && timerRemainingSec > 60) {
-        lastMotivationMilestone = milestone;
-        playMotivationSound();
-      }
     }
 
     int arcDeg = (timerTotalSec > 0) ? (int)(65535.0f * remainingF / timerTotalSec) : 0;
@@ -2998,18 +2807,22 @@ void loop() {
       isReacting = false;
       refreshFace();
       scheduleNextBlink();
+    } else if (now - lastBlinkDrawMs < StudyBotFace::FrameIntervalMs) {
+      delay(2);
+      return;
     } else if (elapsed < 180) {
-      float t = elapsed / 180.0f;
-      drawFace(lerp(IDLE_OPENNESS, WIDE_OPENNESS, t), false);
+      float t = StudyBotFace::ease(elapsed / 180.0f);
+      drawFace(IDLE_OPENNESS + (WIDE_OPENNESS - IDLE_OPENNESS) * t, false);
     } else if (elapsed < 1400) {
-      float t = (elapsed - 180) / 200.0f;
-      drawFace(lerp(WIDE_OPENNESS, SQUINT_OPENNESS, t), true);
+      float t = StudyBotFace::ease((elapsed - 180) / 200.0f);
+      drawFace(WIDE_OPENNESS + (SQUINT_OPENNESS - WIDE_OPENNESS) * t, true);
     } else {
-      float t = (elapsed - 1400) / (float)(REACTION_DURATION_MS - 1400);
-      drawFace(lerp(SQUINT_OPENNESS, IDLE_OPENNESS, t), false);
+      float t = StudyBotFace::ease((elapsed - 1400) / (float)(REACTION_DURATION_MS - 1400));
+      drawFace(SQUINT_OPENNESS + (IDLE_OPENNESS - SQUINT_OPENNESS) * t, false);
     }
 
-    delay(25);
+    lastBlinkDrawMs = now;
+    delay(2);
     return;
   }
 
@@ -3017,13 +2830,13 @@ void loop() {
     if (!isBlinking && (int32_t)(now - nextBlinkAt) >= 0) {
       isBlinking = true;
       blinkStartMs = now;
-      lastBlinkDrawMs = now - 30;
+      lastBlinkDrawMs = now - StudyBotFace::FrameIntervalMs;
     }
-    if (isBlinking && now - lastBlinkDrawMs >= 30) {
+    if (isBlinking && now - lastBlinkDrawMs >= StudyBotFace::FrameIntervalMs) {
       lastBlinkDrawMs = now;
       drawIdleAnimation(now - blinkStartMs);
     }
   }
 
-  delay(20);
+  delay(2);
 }

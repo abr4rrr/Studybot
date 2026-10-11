@@ -22,6 +22,14 @@ const context = vm.createContext({
 vm.runInContext(fs.readFileSync(path.join(__dirname, '../../Backend/static/js/robot-preview.js'), 'utf8'), context);
 const run = code => vm.runInContext(code, context);
 const recording = () => run('sim.recording');
+assert.match(attributes['aria-label'], /Battery: 78%/);
+controls['battery-preview'].onchange({target: {value: 'usb'}});
+assert.match(attributes['aria-label'], /Battery: USB/);
+controls['battery-preview'].onchange({target: {value: 'unknown'}});
+assert.match(attributes['aria-label'], /Battery: --%/);
+run('sim.battery = {available: true, connected: true, charging: false, percent: 128}; draw()');
+assert.match(attributes['aria-label'], /Battery: --%/, 'An invalid gauge value must not become a percentage.');
+controls['battery-preview'].onchange({target: {value: 'normal'}});
 function swipe(x1, y1, x2, y2) {
   events.pointerdown({clientX: x1, clientY: y1, pointerId: 1});
   now += 150;
@@ -31,6 +39,9 @@ function swipe(x1, y1, x2, y2) {
 
 controls['boot-preview'].onclick();
 assert(recording());
+controls['battery-preview'].onchange({target: {value: 'charging'}});
+assert.match(attributes['aria-label'], /Battery: 78%. Charging/);
+assert(recording(), 'Battery state updates must not stop recording.');
 run('tap(233, 88)');
 assert(recording(), 'The recording indicator must not stop recording.');
 now += 100;

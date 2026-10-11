@@ -29,11 +29,12 @@ for name, face, letters in [('timerDigits', font(120, 100), '0123456789:'),
         data.extend(mask.tobytes())
     glyph_sets.append((name, glyphs))
 
+ring_x, ring_y, ring_radius = 233, 174, 124
 ring = []
-for y in range(36, 313):
-    for x in range(95, 372):
-        dx, dy = x + .5 - 233, y + .5 - 174
-        alpha = round(255 * max(0, min(1, 3.5 - abs(math.hypot(dx, dy) - 132))))
+for y in range(ring_y - ring_radius - 6, ring_y + ring_radius + 7):
+    for x in range(ring_x - ring_radius - 6, ring_x + ring_radius + 7):
+        dx, dy = x + .5 - ring_x, y + .5 - ring_y
+        alpha = round(255 * max(0, min(1, 3.5 - abs(math.hypot(dx, dy) - ring_radius))))
         if alpha:
             angle = (math.atan2(dy, dx) + math.pi / 2) % (2 * math.pi)
             ring.append((y * 466 + x, round(angle / (2 * math.pi) * 65535), alpha))
@@ -43,6 +44,7 @@ with OUT.open('w') as f:
     f.write('// Source and license: Backend/static/fonts.\n#pragma once\n#include <Arduino.h>\n')
     f.write('struct TimerGlyph { uint8_t character; uint32_t offset; uint16_t width, height; int16_t x, y, advance; };\n')
     f.write('struct TimerRingPixel { uint32_t offset; uint16_t phase; uint8_t alpha; };\n')
+    f.write(f'constexpr int timerRingX = {ring_x}, timerRingY = {ring_y}, timerRingRadius = {ring_radius};\n')
     f.write('const uint8_t timerGlyphAlpha[] PROGMEM = {\n')
     for start in range(0, len(data), 32):
         f.write(','.join(str(v) for v in data[start:start+32]) + ',\n')

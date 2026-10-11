@@ -6,6 +6,8 @@ const sim = {
   minutes: 25, local: null, web: null, items: [], listPage: 0,
   detail: null, detailPage: 0, stopSession: null,
   brightness: 100, wifi: true, wifiConnectingUntil: 0, syncUntil: 0, mode: 'relaxed', zapUntil: 0, lastTap: null,
+  blinkStart: null, nextBlinkAt: Date.now() + 3800,
+  battery: {available: true, connected: true, charging: false, usb: false, percent: 78},
 };
 const WHITE = '#fff', DIM = '#96918a', AMBER = '#f59e23', RED = '#ee4a63';
 function round(x, y, w, h, r, color) {
@@ -60,13 +62,30 @@ function clock(sec) {
   return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
 }
 function remaining(timer) { return timer.paused ? timer.left : Math.max(0, (timer.end - Date.now()) / 1000); }
+function batteryLabel() {
+  const b = sim.battery;
+  if (b.available && b.connected && Number.isInteger(b.percent) && b.percent >= 0 && b.percent <= 100) return `${b.percent}%`;
+  return b.available && !b.connected && b.usb ? 'USB' : '--%';
+}
+function batteryStatus() {
+  const b = sim.battery, label = batteryLabel(), valid = label.endsWith('%') && label !== '--%';
+  const color = b.charging && b.connected ? '#67da9b' : valid && b.percent <= 15 ? RED : '#9b9ba3';
+  ctx.fillStyle = '#000'; ctx.fillRect(184, 20, 105, 19);
+  round(194, 24, 28, 14, 3, color); round(196, 26, 24, 10, 1, '#000');
+  round(222, 28, 3, 6, 1, color);
+  if (valid && b.percent > 0) round(198, 28, Math.max(1, Math.round(20 * b.percent / 100)), 6, 1, color);
+  if (b.charging && b.connected) {
+    line(212, 26, 207, 31, 1.6, WHITE); line(207, 31, 213, 31, 1.6, WHITE); line(213, 31, 208, 36, 1.6, WHITE);
+  }
+  smoothText(label, 234, 37, 18, color, false, 400, 50);
+}
 function timerScreen(timer, local) {
   const fraction = Math.min(1, remaining(timer) / timer.total);
   ctx.lineWidth = 6; ctx.strokeStyle = '#262421'; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.arc(233, 174, 132, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath(); ctx.arc(233, 174, 124, 0, Math.PI * 2); ctx.stroke();
   ctx.strokeStyle = AMBER;
   if (fraction > 0) {
-    ctx.beginPath(); ctx.arc(233, 174, 132, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fraction); ctx.stroke();
+    ctx.beginPath(); ctx.arc(233, 174, 124, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fraction); ctx.stroke();
   }
   ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
   ctx.font = '100 120px StudyBotTimer, sans-serif'; ctx.fillStyle = WHITE;
@@ -123,29 +142,46 @@ function controlsScreen() {
   line(107, 365, 359, 365, 10, '#3c3c40'); line(107, 365, thumbX, 365, 10, '#e6e6eb');
   circle(thumbX, 365, 12, WHITE);
 }
+function eased(value) { value = Math.max(0, Math.min(1, value)); return value * value * (3 - 2 * value); }
+function blinkClosure(elapsed) {
+  return elapsed < 80 ? eased(elapsed / 80) : elapsed < 110 ? 1 : 1 - eased((elapsed - 110) / 170);
+}
 function faceScreen() {
-  const left = sim.zapUntil - Date.now();
+  const now = Date.now(), left = sim.zapUntil - now;
+  let closure = 0;
+  if (left <= 0 && !sim.recording && !down) {
+    if (sim.blinkStart === null && now >= sim.nextBlinkAt) sim.blinkStart = now;
+    if (sim.blinkStart !== null) {
+      const elapsed = now - sim.blinkStart;
+      if (elapsed >= 280) { sim.blinkStart = null; sim.nextBlinkAt = now + 2500 + Math.random() * 3500; }
+      else closure = blinkClosure(elapsed);
+    }
+  } else { sim.blinkStart = null; sim.nextBlinkAt = now + 3800; }
   if (left <= 0 && sim.mode === 'relaxed') {
-    [133, 333].forEach(x => round(x - 66, 212, 132, 26, 13, 'rgb(205,205,215)'));
+    const height = Math.max(4, 26 * (1 - 0.85 * closure));
+    [133, 333].forEach(x => round(x - 66.3, 225 - height / 2, 132.6, height, height / 2, 'rgb(205,205,215)'));
     return;
   }
   if (left <= 0 && sim.mode === 'angry') {
     [133, 333].forEach(x => {
-      circle(x, 225, 78, 'rgb(195,120,15)'); circle(x, 225, 73, 'rgb(250,195,35)');
-      ctx.fillStyle = '#000'; ctx.fillRect(x - 80, 145, 160, 80);
+      const height = 78 * (1 - 0.85 * closure);
+      [[78, height, 'rgb(195,120,15)'], [73, Math.max(2, height - 5), 'rgb(250,195,35)']].forEach(([rx, ry, color]) => {
+        ctx.beginPath(); ctx.ellipse(x, 225, rx, ry, 0, 0, Math.PI); ctx.closePath(); ctx.fillStyle = color; ctx.fill();
+      });
     });
     return;
   }
   if (left <= 0 && sim.mode === 'urgent') {
-    [133, 333].forEach(x => circle(x, 225, 78, 'rgb(70,180,255)'));
+    const width = 156 * (1 - 0.7 * closure);
+    [133, 333].forEach(x => round(x - width / 2, 147, width, 156, Math.min(width, 156) / 2, 'rgb(70,180,255)'));
     return;
   }
-  let openness = 60;
+  let openness = 60 - 52 * closure;
   if (left > 0) {
     const elapsed = 1600 - left;
-    openness = elapsed < 180 ? 60 + 60 * elapsed / 180
-      : elapsed < 1400 ? 120 - 96 * Math.min(1, (elapsed - 180) / 200)
-        : 24 + 36 * (elapsed - 1400) / 200;
+    openness = elapsed < 180 ? 60 + 60 * eased(elapsed / 180)
+      : elapsed < 1400 ? 120 - 96 * eased((elapsed - 180) / 200)
+        : 24 + 36 * eased((elapsed - 1400) / 200);
   }
   [133, 333].forEach(x => { circle(x, 225, 78, WHITE); circle(x, 225 - openness, 78, '#000'); });
   if (left > 200 && left <= 1420) {
@@ -168,9 +204,10 @@ function draw() {
                 : sim.zapUntil > Date.now() ? 'Zap face animation.' : `${sim.mode === 'sleepy' ? 'Awake' : sim.mode} robot face. Swipe sideways for apps. Swipe down from the SD-card edge for controls. Double tap for zap.`;
   const badge = !sim.controls && sim.recording && (sim.page === 'face' || (sim.page === 'local' && sim.local));
   if (badge) description += ' Recording. Small red recording dot at the top.';
+  description += ` Battery: ${batteryLabel()}.${sim.battery.charging && sim.battery.connected ? ' Charging.' : ''}`;
   canvas.setAttribute('aria-label', description);
   ctx.clearRect(0, 0, 466, 466); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 466, 466);
-  if (sim.controls) { controlsScreen(); return; }
+  if (sim.controls) { controlsScreen(); batteryStatus(); return; }
   if (sim.page === 'face') {
     if (sim.local) timerScreen(sim.local, true);
     else if (sim.web) timerScreen(sim.web, false);
@@ -249,6 +286,7 @@ function draw() {
     pager(sim.detailPage, pages);
   }
   if (badge) circle(233, 88, 10, RED);
+  batteryStatus();
 }
 function openApps() { sim.controls = false; sim.page = 'apps'; sim.zapUntil = 0; sim.lastTap = null; draw(); }
 function showFace() { sim.controls = false; sim.page = 'face'; sim.lastTap = null; draw(); }
@@ -359,6 +397,12 @@ canvas.addEventListener('pointerup', e => {
 document.getElementById('apps-preview').onclick = openApps;
 document.getElementById('face-preview').onclick = showFace;
 document.getElementById('boot-preview').onclick = record;
+document.getElementById('battery-preview').onchange = event => {
+  const setting = event.target.value;
+  sim.battery = {available: setting !== 'unknown', connected: setting !== 'usb', charging: setting === 'charging',
+    usb: setting === 'usb' || setting === 'charging', percent: setting === 'low' ? 12 : setting === 'usb' || setting === 'unknown' ? null : 78};
+  draw();
+};
 let pollBusy = false;
 async function poll() {
   if (pollBusy || !wifiConnected()) return; pollBusy = true;
@@ -374,4 +418,4 @@ async function poll() {
     draw();
   } catch (e) {} finally { pollBusy = false; }
 }
-draw(); poll(); setInterval(poll, 2000); setInterval(draw, 50);
+draw(); poll(); setInterval(poll, 2000); setInterval(draw, 16);

@@ -24,10 +24,23 @@ The microSD card must already be FAT32. Startup mounts it without formatting,
 creating sample files or deleting recordings. If creating a recording fails,
 the firmware retries once after remounting the card.
 
-Recording controls, BOOT recording, sounds, expressions, WiFi setup,
+Recording controls, BOOT recording, expressions, WiFi setup,
 authenticated device APIs, website timers, reminders and the offline timer
 remain available. The control-center Sync button requests a real server
 refresh, and its colour follows successful recent communication.
+
+StudyBot operates silently. Speaker playback has been removed and the speaker
+amplifier stays off; microphone recording remains available.
+
+A small battery icon and percentage appear at the top of every screen. The
+firmware reads the board's AXP2101 fuel gauge every five seconds without
+changing charging or power settings. Green with a lightning mark means charging;
+red means 15% or less. With USB power and no battery, it shows `USB`.
+An unavailable gauge or invalid percentage shows `--%` rather than a guessed level.
+
+Eyes use antialiased edges and eased, 280-millisecond blinks, with animation
+frames scheduled every 16 milliseconds. The running timer ring has a
+124-pixel radius; the existing button sizes and touch targets are unchanged.
 
 Keep the current upright face orientation, with the SD-card slot at the top:
 
@@ -50,8 +63,8 @@ excluded from the upload queue so they cannot block later recordings.
 Existing recordings are preserved. The Serial Monitor identifies deliberate
 stops and prints the ESP32 reset reason at startup.
 
-These controls use the sketch, `StudyBotInput.h` and `StudyBotRecording.h`;
-keep all three files in this folder when opening or copying the sketch. Upload the
+Keep the sketch and its `StudyBot*.h` headers together when opening or copying
+the sketch. Upload the
 updated sketch to the robot to apply firmware changes. Publishing the
 website does not update the robot's firmware.
 
