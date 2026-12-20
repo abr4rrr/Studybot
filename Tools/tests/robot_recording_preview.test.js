@@ -14,12 +14,17 @@ const screen = {
 };
 let now = 1000;
 const context = vm.createContext({
-  document: {getElementById: id => id === 'robot-screen' ? screen : (controls[id] ??= {})},
+  document: {
+    getElementById: id => id === 'robot-screen' ? screen : (controls[id] ??= {}),
+    querySelector: () => null, querySelectorAll: () => [],
+  },
   Date: {now: () => now},
   fetch: async url => ({json: async () => url.endsWith('/timer') ? {timer: {active: false}} : []}),
   setInterval: () => {},
 });
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../../Backend/static/js/robot-preview.js'), 'utf8'), context);
+for (const filename of ['app.js', 'timer-screen.js', 'robot-preview.js']) {
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../Backend/static/js', filename), 'utf8'), context);
+}
 const run = code => vm.runInContext(code, context);
 const recording = () => run('sim.recording');
 assert.match(attributes['aria-label'], /Battery: 78%/);
@@ -99,21 +104,39 @@ run('tap(323, 280)');
 assert.equal(run('sim.minutes'), 25, 'The round plus control increases the chosen duration.');
 run('tap(233, 365)');
 assert.equal(run('sim.local.total'), 1500, 'Start uses the selected offline duration.');
+controls['boot-preview'].onclick();
 run('tap(233, 225)');
-assert(!run('sim.local.paused'), 'Touching the clock must not pause the timer.');
-run('tap(143, 280)');
-assert.equal(run('sim.minutes'), 25, 'A running timer must ignore touches where the hidden setup controls were.');
-run('tap(333, 369)');
-assert(run('sim.local.paused'), 'The circular Pause button pauses the offline timer.');
+assert(!run('sim.timerMenu'), 'Touching the clock once leaves the menu closed.');
+now += 100;
+run('tap(233, 225)');
+assert(run('sim.timerMenu'), 'Double tapping the clock opens the timer menu.');
+assert.match(attributes['aria-label'], /Pause. Turn off/);
+run('tap(233, 214)');
+assert(run('sim.local.paused'), 'Choosing Pause freezes the timer.');
 const paused = run('remaining(sim.local)');
 now += 3000;
-assert.equal(run('remaining(sim.local)'), paused, 'A paused timer must retain its remaining time.');
-run('tap(333, 369)');
-assert(!run('sim.local.paused'), 'Resume restarts the offline countdown.');
-run('tap(133, 369)');
-assert.equal(run('sim.local'), null, 'Cancel clears the offline timer.');
+assert.equal(run('remaining(sim.local)'), paused, 'Paused time must not count down.');
+run('tap(86, 228)');
+now += 100;
+run('tap(86, 228)');
+assert(run('sim.timerMenu'), 'Double tapping away from the center also opens the menu.');
+assert.match(attributes['aria-label'], /Resume. Turn off/);
+run('tap(233, 214)');
+assert(!run('sim.local.paused'), 'Resume continues from the paused time.');
+now += 1000;
+assert.equal(run('remaining(sim.local)'), paused - 1);
+run('tap(233, 289)');
+assert(run('sim.local'), 'The Turn off area does nothing until the menu opens.');
+run('tap(311, 355)');
+now += 100;
+run('tap(311, 355)');
+run('tap(233, 289)');
+assert.equal(run('sim.local'), null, 'Turn off clears the offline timer.');
 assert.equal(run('sim.page'), 'local');
-console.log('Circular timer controls pause, resume and cancel; clock taps leave the timer running.');
+assert(recording(), 'Timer actions must not stop recording.');
+controls['boot-preview'].onclick();
+assert(!recording(), 'BOOT still stops recording after a timer ends.');
+console.log('Double tap controls pause, resume and turn off the timer while recording continues.');
 controls['apps-preview'].onclick();
 run('tap(233, 250)');
 assert.equal(run('sim.page'), 'planner', 'The Reminders row opens its app.');

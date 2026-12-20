@@ -22,16 +22,9 @@ API:
     GET  /api/tasks?all=1          list tasks (all=1 includes done ones)
     POST /api/tasks                 manual add: {"subject","title","due_date"?,"submission_format"?}
     POST /api/tasks/<id>/done       {"done": true|false} -- also re-syncs robot eyes
-    POST /api/sync                  {"filename","lecture_date"} -- fetch+transcribe+extract in one call
-    GET  /api/robot/status          proxies the ESP32's /status
-
-NOTE ON /api/sync's SPEED: it runs Whisper on this machine's CPU, which
-for a real lecture-length recording can take minutes, not seconds. It's
-a synchronous, blocking request on purpose for this MVP -- simplest thing
-that works for a single user hitting one button and waiting. If this ever
-needs to not freeze the tab while running, the honest fix is a background
-job queue (e.g. Python's own threading + a polled /api/sync/status), not
-just cranking up timeouts.
+    POST /api/sync                  queue a recording with filename, lecture_date and consent
+    GET  /api/sync/status/<id>      poll the background job
+    GET  /api/robot/status          read device connection and display status
 """
 import hmac
 import os
@@ -248,7 +241,13 @@ def page_progress():
 
 @app.route("/lecture-sync")
 def page_lecture_sync():
-    return render_template("lecture_sync.html", page="lecture")
+    return render_template("lecture_sync.html", page="lecture",
+                           hosted_whisper=config.TRANSCRIBER == "groq")
+
+
+@app.route("/notes")
+def page_notes():
+    return render_template("notes.html", page="notes")
 
 
 @app.route("/inside")
@@ -349,11 +348,16 @@ def api_sync():
     Returns 202 Accepted, not 200: the work has been accepted but explicitly
     has not been carried out yet, which is exactly what 202 is for.
     """
-    body = request.get_json(force=True, silent=True) or {}
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="Choose a recording and its lecture date."), 400
     filename = body.get("filename")
     lecture_date = body.get("lecture_date")
-    if not filename or not lecture_date:
-        return jsonify({"error": "filename and lecture_date are required"}), 400
+    if not jobs.valid_recording_name(filename) or not isinstance(lecture_date, str) or not lecture_date:
+        return jsonify(error="Choose a WAV filename and its lecture date."), 400
+
+    if body.get("consent") is not True:
+        return jsonify(error="Confirm permission before you sync."), 400
 
     job_id = db.enqueue_transcription(filename, lecture_date)
     jobs.ensure_worker_running()
@@ -365,7 +369,7 @@ def api_sync():
 # used to show ("probably transcribing by now...").
 _STAGE_TEXT = {
     "fetching": "Locating the recording",
-    "transcribing": "Transcribing with Whisper -- this is the slow part",
+    "transcribing": "Transcribing with Whisper",
     "extracting": "Reading the transcript for assignments",
     "storing": "Saving what it found",
     # Runs after the assignments are already committed, so a job that reaches
@@ -384,7 +388,13 @@ def api_sync_status(job_id):
 
     job["stage_text"] = _STAGE_TEXT.get(job.get("stage") or "", None)
     if job["status"] == "queued":
-        job["stage_text"] = "Waiting for the transcriber to free up"
+        job["stage_text"] = "Waiting to process your recording"
+    elif job["status"] == "done":
+        notes = db.get_lecture_notes(job_id)
+        if notes and notes.get("error"):
+            job["notes_message"] = "Lesson notes could not be generated for this recording."
+        elif notes and notes.get("insufficient_content"):
+            job["notes_message"] = "No teaching points were found in this recording."
     return jsonify(job)
 
 
@@ -510,6 +520,22 @@ def api_device_timer_stop():
     if not isinstance(session_id, str) or not 1 <= len(session_id) <= 64:
         return jsonify(error="session_id is required"), 400
     db.stop_device_timer(session_id=session_id)
+    return jsonify(ok=True)
+
+
+@app.route("/api/device/timer/pause", methods=["POST"], defaults={"from_device": True})
+@app.route("/api/robot/timer/pause", methods=["POST"])
+def api_timer_pause(from_device=False):
+    if from_device and not _device_authorised():
+        return jsonify(error="unauthorised"), 401
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify(error="session_id and paused are required"), 400
+    session_id = body.get("session_id")
+    paused = body.get("paused")
+    if not isinstance(session_id, str) or not 1 <= len(session_id) <= 64 or type(paused) is not bool:
+        return jsonify(error="session_id and paused are required"), 400
+    db.set_device_timer_pause(session_id, paused)
     return jsonify(ok=True)
 
 
@@ -941,7 +967,7 @@ def api_progress():
 @app.route("/api/lectures/notes", methods=["GET"])
 def api_list_notes():
     """Every lecture that has notes, newest first."""
-    return jsonify(db.list_lecture_notes())
+    return jsonify(db.list_lecture_notes(with_content=request.args.get("content") == "1"))
 
 
 @app.route("/api/lectures/<int:job_id>/notes", methods=["GET"])

@@ -91,6 +91,26 @@ async function main() {
   resolveFullscreen(); await settle();
   assert(!document.fullscreenElement && !classes.has('zen'), 'A late fullscreen request must not undo Reset.');
   assert(!serverTimer.active);
+  element('focus-enabled').checked = false;
+  click('start-btn'); await settle();
+  now += 42000;
+  serverTimer = {...serverTimer, paused: true, ends_at: null, remaining_ms: 1458000};
+  await run('pollTimer()');
+  assert.equal(element('phase').textContent, 'paused');
+  now += 36000;
+  run('render()');
+  assert.equal(element('time').textContent, '24:18', 'Paused countdown must stay fixed.');
+  serverTimer = {...serverTimer, paused: false, ends_at: now / 1000 + 1458};
+  await run('pollTimer()');
+  now += 5000;
+  run('render()');
+  assert.equal(element('time').textContent, '24:13', 'Resume counts from the frozen time.');
+  serverTimer = {...serverTimer, active: false, remaining_at_stop: 1453};
+  now += 1500;
+  await run('pollTimer()'); await settle();
+  const logged = commands.filter(command => command.url === '/api/focus-sessions').at(-1);
+  assert.equal(logged.body.actual_seconds, 47, 'The study log excludes paused time and stop polling delay.');
+  assert.equal(logged.body.completed, false);
   console.log('Focus mode keeps the deadline across tab switches; exit, reset, stop, opt-out, fullscreen rejection and late completion passed.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

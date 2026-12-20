@@ -29,7 +29,7 @@ import config
 
 
 def pending_count_to_mode(pending: int) -> str:
-    """0 -> calm, 1-2 -> awake, 3-4 -> angry, 5+ -> urgent.
+    """0 -> Relaxed, 1-2 -> Awake, 3-4 -> Exhausted, 5+ -> Overwhelmed.
     The existing 'relaxed' and 'sleepy' wire values stay compatible with
     uploaded firmware; the face renderers define their current appearance.
     See the module docstring for why this is count-based, not date-based."""
@@ -187,30 +187,28 @@ def desired_state() -> dict:
     now = datetime.now(timezone.utc).timestamp()
 
     ends_at = state.get("timer_ends_at")
-    if ends_at is None:
-        timer = {"active": False, "session_id": state.get("timer_session_id")}
+    total = state.get("timer_total")
+    frozen = state.get("timer_frozen_remaining")
+    paused = ends_at is None and total is not None and frozen is not None
+    remaining = frozen if paused else ends_at - now if ends_at is not None else 0
+    session_id = state.get("timer_session_id")
+    if remaining > 0:
+        timer = {
+            "active": True,
+            "paused": paused,
+            "remaining": math.ceil(remaining),
+            "remaining_ms": round(1000 * remaining),
+            "total": total,
+            "label": state.get("timer_label") or "FOCUS",
+            "session_id": session_id,
+            "ends_at": ends_at,
+        }
     else:
-        remaining = ends_at - now
-        if remaining <= 0:
-            # The deadline passed while nobody was looking. Report it as
-            # finished rather than as a negative countdown, but do NOT clear
-            # the stored row here: this function is called from a GET and
-            # must stay free of side effects, or two devices polling at once
-            # would race each other. Whoever owns session completion clears
-            # it explicitly via stop_device_timer().
-            timer = {"active": False, "just_finished": True,
-                     "session_id": state.get("timer_session_id")}
-        else:
-            timer = {
-                "active": True,
-                # ceil, not int(): with 0.4s left, int() says 0 and the
-                # device would blank the last second of every session.
-                "remaining": int(math.ceil(remaining)),
-                "total": state.get("timer_total"),
-                "label": state.get("timer_label") or "FOCUS",
-                "session_id": state.get("timer_session_id"),
-                "ends_at": ends_at,
-            }
+        timer = {"active": False, "session_id": session_id}
+        if ends_at is not None:
+            timer["just_finished"] = True
+        elif frozen is not None:
+            timer["remaining_at_stop"] = frozen
 
     return {
         "mode": pending_count_to_mode(db.pending_count()),

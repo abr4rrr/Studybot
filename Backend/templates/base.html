@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}StudyBot{% endblock %}</title>
-<meta name="description" content="StudyBot -- a desk robot and study companion that turns your workload into a face.">
+<meta name="description" content="StudyBot is a desk robot and study companion that turns your workload into a face.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;0,9..144,700;1,9..144,600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -31,6 +31,7 @@
       <a href="/journal"      class="{{ 'active' if page == 'journal' }}">Journal</a>
       <a href="/progress"     class="{{ 'active' if page == 'progress' }}">Progress</a>
       <a href="/lecture-sync" class="{{ 'active' if page == 'lecture' }}">Lecture Sync</a>
+      <a href="/notes"        class="{{ 'active' if page == 'notes' }}">Lesson Notes</a>
       <a href="/inside"       class="{{ 'active' if page == 'inside' }}">Inside StudyBot</a>
     </div>
   </div>
@@ -56,6 +57,7 @@
         <h4>The robot</h4>
         <a href="/inside">Inside StudyBot</a>
         <a href="/lecture-sync">Lecture Sync</a>
+        <a href="/notes">Lesson Notes</a>
       </div>
       <div>
         <h4>Project</h4>
@@ -64,7 +66,7 @@
     </div>
     <div class="footer-bottom between">
       <span>StudyBot &middot; designed and built by Abrar</span>
-      <span>Hardware: ESP32-S3 &middot; Deskimon "Neo" shell</span>
+      <span>Hardware: ESP32-S3 &middot; Deskimon Neo shell</span>
     </div>
   </div>
 </footer>

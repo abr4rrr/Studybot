@@ -58,6 +58,7 @@ PUBLIC_PATHS = frozenset((
     "/api/device/upload",   # authenticated by DEVICE_SECRET bearer token
     "/api/device/planner",
     "/api/device/timer/stop",
+    "/api/device/timer/pause",
 ))
 
 # Static assets are a genuine prefix -- there is no per-file list to keep, and

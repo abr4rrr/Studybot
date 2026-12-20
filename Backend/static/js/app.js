@@ -13,6 +13,10 @@ function esc(s) {
   }[c]));
 }
 
+function faceModeName(mode) {
+  return { relaxed: 'Relaxed', sleepy: 'Awake', angry: 'Exhausted', urgent: 'Overwhelmed' }[mode] || 'Relaxed';
+}
+
 // ---- nav ----
 (function initNav() {
   const nav = document.querySelector('.nav');
@@ -20,7 +24,9 @@ function esc(s) {
   const links = document.querySelector('.nav-links');
 
   if (toggle && links) {
-    toggle.addEventListener('click', () => links.classList.toggle('open'));
+    toggle.addEventListener('click', () => {
+      toggle.setAttribute('aria-expanded', String(links.classList.toggle('open')));
+    });
   }
   if (nav) {
     const onScroll = () => nav.classList.toggle('scrolled', window.scrollY > 8);

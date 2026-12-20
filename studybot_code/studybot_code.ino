@@ -96,7 +96,7 @@ unsigned long reactionStartMs = 0;
 bool isBlinking = false;
 unsigned long blinkStartMs = 0, lastBlinkDrawMs = 0;
 StudyBotInput::TouchTracker touchTracker;
-StudyBotInput::DoubleTap faceDoubleTap;
+StudyBotInput::DoubleTap faceDoubleTap, timerDoubleTap;
 
 WebServer server(80);
 unsigned long lastWifiCheckAt = 0;
@@ -117,7 +117,8 @@ bool plannerEverLoaded = false, plannerOnline = false;
 volatile int plannerHttpStatus = 0;
 volatile unsigned long plannerLastOkMs = 0;
 bool recordAppError = false;
-bool timerIsLocal = false, timerPaused = false;
+bool timerIsLocal = false, timerPaused = false, timerMenuOpen = false;
+enum class TimerCommand { None, Pause, Resume, Stop };
 int localTimerMinutes = 25;
 String timerSessionId;
 void drawCurrentApp();
@@ -126,10 +127,11 @@ void handleAppTap(int16_t x, int16_t y);
 void openApps();
 void appBack();
 void appUiTick();
-void queueCloudTimerStop(const String &sessionId);
+bool queueCloudTimerCommand(TimerCommand action, const String &sessionId);
+bool timerCommandPending();
 void loadPlannerJson(const String &body, bool save);
 bool timerActive = false;
-long timerRemainingSec = 0;
+unsigned long timerRemainingMs = 0;
 long timerTotalSec = 0;
 
 String timerLabel = "FOCUS";
@@ -151,7 +153,8 @@ void timerText(const char *text, int centerX, int baseline, const TimerGlyph *gl
                size_t count, uint16_t color, int maxWidth, bool centered);
 
 bool applyEyeMode(const String &value);
-void applyTimerState(long remaining, long total, const String &label);
+void applyTimerState(unsigned long remainingMs, long total, const String &label, bool paused);
+void appButton(int left, int top, int width, const char *label, uint16_t bg, uint16_t fg);
 void applyTimerStop();
 
 const char *modeName(EyeMode m) {
@@ -165,6 +168,24 @@ const char *modeName(EyeMode m) {
   default:
     return "relaxed";
   }
+}
+
+const char *modeDisplayName(EyeMode mode) {
+  switch (mode) {
+  case MODE_SLEEPY:
+    return "Awake";
+  case MODE_ANGRY:
+    return "Exhausted";
+  case MODE_URGENT:
+    return "Overwhelmed";
+  default:
+    return "Relaxed";
+  }
+}
+
+unsigned long timerMillisecondsLeft(unsigned long now) {
+  unsigned long elapsed = timerPaused ? 0 : now - timerLastTickMs;
+  return elapsed >= timerRemainingMs ? 0 : timerRemainingMs - elapsed;
 }
 
 uint16_t colorForMode(EyeMode m) {
@@ -571,7 +592,7 @@ void handleRoot() {
       "<!doctype html><html><body style='font-family:sans-serif;max-width:420px;margin:40px auto'>"
       "<h2>StudyBot</h2>"
       "<p>Mode: <b>" +
-      String(modeName(currentMode)) +
+      String(modeDisplayName(currentMode)) +
       "</b></p>"
       "<p><a href='/status'>Device status</a></p>"
       "<p><a href='/setup'>WiFi settings</a></p>"
@@ -608,7 +629,7 @@ void handleStatus() {
   json += "\"timer_active\":" + String(timerActive ? "true" : "false") + ",";
   json += "\"timer_local\":" + String(timerActive && timerIsLocal ? "true" : "false") + ",";
   json += "\"timer_paused\":" + String(timerActive && timerPaused ? "true" : "false") + ",";
-  json += "\"timer_remaining\":" + String(timerActive ? timerRemainingSec : 0) + ",";
+  json += "\"timer_remaining\":" + String(timerActive ? (timerMillisecondsLeft(millis()) + 999) / 1000 : 0) + ",";
   json += "\"timer_total\":" + String(timerActive ? timerTotalSec : 0) + ",";
   json += "\"audio_hardware_ready\":" + String(audioHardwareReady ? "true" : "false") + ",";
   json += "\"recording\":" + String(isRecording ? "true" : "false") + ",";
@@ -720,10 +741,18 @@ void handleTimer() {
   if (label.length() > 10)
     label = label.substring(0, 10);
 
-  applyTimerState(remaining, total, label);
+  if (total > 180 * 60) {
+    server.send(400, "application/json", "{\"error\":\"timer cannot exceed 180 minutes\"}");
+    return;
+  }
+  timerIsLocal = false;
+  timerSessionId = "";
+  timerMenuOpen = false;
+  timerDoubleTap.clear();
+  applyTimerState(remaining * 1000UL, total, label, false);
 
   server.send(200, "application/json",
-              "{\"timer\":true,\"remaining\":" + String(timerRemainingSec) +
+              "{\"timer\":true,\"remaining\":" + String(remaining) +
                   ",\"total\":" + String(timerTotalSec) + "}");
 }
 
@@ -870,6 +899,8 @@ void handleFileServe() {
   }
 
   File f = SD.open(path, FILE_READ);
+  if (!f)
+    f = SD.open("/sent" + path, FILE_READ);
   if (!f) {
     server.send(404, "application/json", "{\"error\":\"file not found\"}");
     return;
@@ -1495,11 +1526,13 @@ void batteryTick(unsigned long now) {
     drawCurrentApp();
 }
 
+constexpr int TIMER_MENU_LEFT = 126, TIMER_MENU_RIGHT = 340;
+constexpr int TIMER_PAUSE_TOP = 184, TIMER_OFF_TOP = 259, TIMER_BUTTON_HEIGHT = 60;
+
 void drawTimerScreen(float remainingF) {
   canvas->fillScreen(BG_COLOR);
-  long remaining = timerRemainingSec < 0 ? 0 : timerRemainingSec;
-  float arcSeconds = (remainingF >= 0.0f) ? remainingF : (float)remaining;
-  float fraction = timerTotalSec > 0 ? constrain(arcSeconds / timerTotalSec, 0.0f, 1.0f) : 0;
+  float seconds = remainingF >= 0.0f ? remainingF : timerMillisecondsLeft(millis()) / 1000.0f;
+  float fraction = timerTotalSec > 0 ? constrain(seconds / timerTotalSec, 0.0f, 1.0f) : 0;
   uint16_t phase = (uint16_t)(fraction * 65535);
   uint16_t *frame = canvas->getFramebuffer();
   for (const auto &pixel : timerRingPixels) {
@@ -1509,23 +1542,29 @@ void drawTimerScreen(float remainingF) {
   }
   if (fraction > 0 && fraction < 1) {
     float angle = -PI / 2 + 2 * PI * fraction;
-    timerCircle(timerRingX, timerRingY - timerRingRadius, 3, TIMER_ARC_COLOR);
+    timerCircle(timerRingX, timerRingY - timerRingRadius, timerRingHalfWidth, TIMER_ARC_COLOR);
     timerCircle(timerRingX + timerRingRadius * cosf(angle),
-                timerRingY + timerRingRadius * sinf(angle), 3, TIMER_ARC_COLOR);
+                timerRingY + timerRingRadius * sinf(angle), timerRingHalfWidth, TIMER_ARC_COLOR);
   }
+
+  long remaining = (long)ceilf(seconds);
   char clock[12];
   snprintf(clock, sizeof(clock), "%02ld:%02ld", remaining / 60, remaining % 60);
-  timerText(clock, 233, 210, timerDigits, sizeof(timerDigits) / sizeof(TimerGlyph), TIMER_TEXT_COLOR);
-  const char *label = timerPaused ? "PAUSED" : timerIsLocal ? "OFFLINE" : timerLabel.c_str();
-  timerText(label, 233, 247, timerLabels, sizeof(timerLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR);
-  timerCircle(133, 369, 50, RGB565(55, 55, 58));
-  timerCircle(133, 369, 47, RGB565(40, 40, 42));
-  timerCircle(333, 369, 50, RGB565(74, 51, 15));
-  timerCircle(333, 369, 47, RGB565(38, 28, 12));
-  timerText(timerIsLocal ? "Cancel" : "Stop", 133, 377, appBody,
-            sizeof(appBody) / sizeof(TimerGlyph), TIMER_TEXT_COLOR, 90);
-  timerText(timerIsLocal ? (timerPaused ? "Resume" : "Pause") : "Reset", 333, 377,
-            appBody, sizeof(appBody) / sizeof(TimerGlyph), TIMER_ARC_COLOR, 90);
+  if (timerMenuOpen) {
+    canvas->fillRoundRect(110, 130, 246, 206, 27, RGB565(21, 20, 19));
+    timerText(clock, 233, 166, appNames, sizeof(appNames) / sizeof(TimerGlyph), TIMER_TEXT_COLOR);
+    appButton(TIMER_MENU_LEFT, TIMER_PAUSE_TOP, TIMER_MENU_RIGHT - TIMER_MENU_LEFT,
+              timerPaused ? "Resume" : "Pause", RGB565(66, 47, 21), TIMER_ARC_COLOR);
+    appButton(TIMER_MENU_LEFT, TIMER_OFF_TOP, TIMER_MENU_RIGHT - TIMER_MENU_LEFT,
+              "Turn off", RGB565(55, 25, 31), RGB565(250, 111, 133));
+  } else {
+    char duration[16];
+    snprintf(duration, sizeof(duration), "%ld MIN", timerTotalSec / 60);
+    timerText(duration, 233, 172, focusLabels, sizeof(focusLabels) / sizeof(TimerGlyph), TIMER_DIM_COLOR);
+    timerText(clock, 233, 260, focusDigits, sizeof(focusDigits) / sizeof(TimerGlyph), TIMER_TEXT_COLOR, 265);
+    const char *label = timerCommandPending() ? "SYNCING" : timerPaused ? "PAUSED" : timerLabel.c_str();
+    timerText(label, 233, 325, focusLabels, sizeof(focusLabels) / sizeof(TimerGlyph), TIMER_ARC_COLOR);
+  }
   flushFrame();
   canvas->setTextSize(1);
 }
@@ -1607,8 +1646,8 @@ const int SYNC_FULL_REFRESH_EVERY = 12;
 
 struct SyncState {
   char mode[10];
-  bool timerActive;
-  long timerRemaining;
+  bool timerActive, timerPaused;
+  unsigned long timerRemainingMs;
   long timerTotal;
   char timerLabel[12];
   char sessionId[65];
@@ -1650,16 +1689,16 @@ bool applyEyeMode(const String &value) {
   return true;
 }
 
-void applyTimerState(long remaining, long total, const String &label) {
-
+void applyTimerState(unsigned long remainingMs, long total, const String &label, bool paused) {
   timerActive = true;
-  timerRemainingSec = remaining;
+  timerRemainingMs = remainingMs;
   timerTotalSec = total;
   timerLabel = label;
+  timerPaused = paused;
   timerLastTickMs = millis();
   lastDrawnTimerSec = -1;
   lastDrawnTimerPhase = -1;
-
+  isBlinking = false;
   isReacting = false;
   if (!inControlCenter && (uiPage == UI_FACE || (uiPage == UI_LOCAL_TIMER && timerIsLocal)))
     drawTimerScreen();
@@ -1671,6 +1710,9 @@ void applyTimerStop() {
   timerActive = false;
   timerIsLocal = false;
   timerPaused = false;
+  timerMenuOpen = false;
+  timerSessionId = "";
+  timerDoubleTap.clear();
   lastDrawnTimerSec = -1;
   lastDrawnTimerPhase = -1;
   if (!inControlCenter) {
@@ -1679,19 +1721,41 @@ void applyTimerStop() {
   }
 }
 
-char pendingStopSession[65] = "";
+struct PendingTimerCommand {
+  TimerCommand action = TimerCommand::None;
+  char session[65] = "";
+  unsigned long sequence = 0;
+};
+PendingTimerCommand pendingTimerCommand;
 String dismissedTimerSession;
 String pendingPlannerJson;
 bool plannerResultPending = false;
 unsigned long lastPlannerFetchMs = 0;
 String lastPlannerJson;
-void queueCloudTimerStop(const String &sessionId) {
-  dismissedTimerSession = sessionId;
-  if (syncMutex && xSemaphoreTake(syncMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-    sessionId.toCharArray(pendingStopSession, sizeof(pendingStopSession));
-    xSemaphoreGive(syncMutex);
-  }
+
+bool queueCloudTimerCommand(TimerCommand action, const String &sessionId) {
+  if (!syncMutex || xSemaphoreTake(syncMutex, pdMS_TO_TICKS(100)) != pdTRUE)
+    return false;
+  pendingTimerCommand.action = action;
+  pendingTimerCommand.sequence++;
+  sessionId.toCharArray(pendingTimerCommand.session, sizeof(pendingTimerCommand.session));
+  xSemaphoreGive(syncMutex);
+  if (action == TimerCommand::Stop)
+    dismissedTimerSession = sessionId;
+  if (syncTaskHandle)
+    xTaskNotifyGive(syncTaskHandle);
+  return true;
 }
+
+bool timerCommandPending() {
+  if (!syncMutex || xSemaphoreTake(syncMutex, 0) != pdTRUE)
+    return false;
+  bool pending = pendingTimerCommand.action != TimerCommand::None &&
+                 timerSessionId == pendingTimerCommand.session;
+  xSemaphoreGive(syncMutex);
+  return pending;
+}
+
 String jsonField(cJSON *object, const char *key) {
   cJSON *value = cJSON_GetObjectItemCaseSensitive(object, key);
   return cJSON_IsString(value) && value->valuestring ? String(value->valuestring) : String("");
@@ -1736,27 +1800,40 @@ void deviceExtrasTick(bool forcePlannerRefresh) {
     configureTlsClient(client);
     configured = true;
   }
-  char stopSession[65] = "";
+  PendingTimerCommand command;
   if (xSemaphoreTake(syncMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-    strlcpy(stopSession, pendingStopSession, sizeof(stopSession));
+    command = pendingTimerCommand;
     xSemaphoreGive(syncMutex);
   }
   HTTPClient extra;
   extra.setTimeout(SYNC_HTTP_TIMEOUT_MS);
   extra.setConnectTimeout(SYNC_HTTP_TIMEOUT_MS);
-  if (stopSession[0]) {
-    String url = String(SYNC_BASE_URL) + "/api/device/timer/stop";
+  if (command.action != TimerCommand::None) {
+    bool stopping = command.action == TimerCommand::Stop;
+    String url = String(SYNC_BASE_URL) + (stopping ? "/api/device/timer/stop" : "/api/device/timer/pause");
     bool opened = syncUsesTls() ? extra.begin(client, url) : extra.begin(url);
     if (opened) {
       extra.addHeader("Authorization", String("Bearer ") + DEVICE_SECRET);
       extra.addHeader("Content-Type", "application/json");
-      int code = extra.POST(String("{\"session_id\":\"") + stopSession + "\"}");
-      if (code == 200 && xSemaphoreTake(syncMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-        if (strcmp(pendingStopSession, stopSession) == 0)
-          pendingStopSession[0] = '\0';
-        xSemaphoreGive(syncMutex);
-      }
+      cJSON *payload = cJSON_CreateObject();
+      cJSON_AddStringToObject(payload, "session_id", command.session);
+      if (!stopping)
+        cJSON_AddBoolToObject(payload, "paused", command.action == TimerCommand::Pause);
+      char *json = cJSON_PrintUnformatted(payload);
+      int code = json ? extra.POST(String(json)) : -1;
+      cJSON_free(json);
+      cJSON_Delete(payload);
       extra.end();
+
+      if (code == 200 || code == 400 || code == 401 || code == 404) {
+        if (xSemaphoreTake(syncMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+          if (pendingTimerCommand.sequence == command.sequence)
+            pendingTimerCommand.action = TimerCommand::None;
+          xSemaphoreGive(syncMutex);
+        }
+        if (code != 200)
+          Serial.printf("timer command: HTTP %d\n", code);
+      }
     }
   }
   if (!forcePlannerRefresh && lastPlannerFetchMs && millis() - lastPlannerFetchMs < 30000)
@@ -2096,7 +2173,9 @@ void syncTask(void *param) {
         String session = extractJsonStringValue(body, "session_id");
         session.toCharArray(s.sessionId, sizeof(s.sessionId));
         s.timerActive = extractJsonBoolValue(body, "active", false);
-        s.timerRemaining = extractJsonNumberValue(body, "remaining", 0);
+        s.timerPaused = extractJsonBoolValue(body, "paused", false);
+        long legacyRemaining = extractJsonNumberValue(body, "remaining", 0);
+        s.timerRemainingMs = max(0L, extractJsonNumberValue(body, "remaining_ms", legacyRemaining * 1000));
         s.timerTotal = extractJsonNumberValue(body, "total", 0);
         String lbl = extractJsonStringValue(body, "label");
         if (lbl.length() == 0)
@@ -2202,9 +2281,12 @@ void syncApplyTick() {
   applyEyeMode(String(s.mode));
 
   if (!timerIsLocal && s.timerActive && String(s.sessionId) != dismissedTimerSession) {
+    if (timerSessionId != s.sessionId || !timerActive) {
+      timerMenuOpen = false;
+      timerDoubleTap.clear();
+    }
     timerSessionId = String(s.sessionId);
-    timerPaused = false;
-    applyTimerState(s.timerRemaining, s.timerTotal, String(s.timerLabel));
+    applyTimerState(s.timerRemainingMs, s.timerTotal, String(s.timerLabel), s.timerPaused);
   } else if (timerActive && !timerIsLocal && !s.timerActive) {
 
     applyTimerStop();
@@ -2502,35 +2584,36 @@ void appBack() {
   isReacting = false;
   drawCurrentApp();
 }
-void stopTimerFromTouch(bool reset) {
-  bool wasLocal = timerIsLocal;
-  if (!wasLocal && timerSessionId.length())
-    queueCloudTimerStop(timerSessionId);
-  applyTimerStop();
-  if (wasLocal) {
-    uiPage = UI_LOCAL_TIMER;
-    drawLocalTimerSetup();
-  } else {
-    uiPage = UI_FACE;
-    refreshFace();
+void handleTimerTap(int16_t x, int16_t y) {
+  if (!timerMenuOpen) {
+    if (timerDoubleTap.tap(x, y, millis())) {
+      timerMenuOpen = true;
+      drawTimerScreen();
+    }
+    return;
   }
+  timerMenuOpen = false;
+  if (hitTest(x, y, TIMER_MENU_LEFT, TIMER_OFF_TOP, TIMER_MENU_RIGHT, TIMER_OFF_TOP + TIMER_BUTTON_HEIGHT)) {
+    if (timerSessionId.isEmpty() || queueCloudTimerCommand(TimerCommand::Stop, timerSessionId)) {
+      applyTimerStop();
+      return;
+    }
+  } else if (hitTest(x, y, TIMER_MENU_LEFT, TIMER_PAUSE_TOP, TIMER_MENU_RIGHT, TIMER_PAUSE_TOP + TIMER_BUTTON_HEIGHT)) {
+    if (timerSessionId.isEmpty()) {
+      unsigned long now = millis();
+      timerRemainingMs = timerMillisecondsLeft(now);
+      timerLastTickMs = now;
+      timerPaused = !timerPaused;
+    } else if (!timerCommandPending()) {
+      queueCloudTimerCommand(timerPaused ? TimerCommand::Resume : TimerCommand::Pause, timerSessionId);
+    }
+  }
+  drawTimerScreen();
 }
+
 void handleAppTap(int16_t x, int16_t y) {
   if ((uiPage == UI_FACE || (uiPage == UI_LOCAL_TIMER && timerIsLocal)) && timerActive) {
-    int dy = y - 369, leftDx = x - 133, rightDx = x - 333;
-    if (leftDx * leftDx + dy * dy <= 54 * 54) {
-      stopTimerFromTouch(false);
-      return;
-    }
-    if (rightDx * rightDx + dy * dy <= 54 * 54) {
-      if (timerIsLocal) {
-        timerPaused = !timerPaused;
-        timerLastTickMs = millis();
-        drawTimerScreen();
-      } else
-        stopTimerFromTouch(true);
-      return;
-    }
+    handleTimerTap(x, y);
     return;
   }
   if (uiPage != UI_FACE && hitTest(x, y, 60, 28, 118, 91)) {
@@ -2563,8 +2646,7 @@ void handleAppTap(int16_t x, int16_t y) {
       drawLocalTimerSetup();
     } else if (hitTest(x, y, 131, 335, 335, 395) && !timerActive) {
       timerIsLocal = true;
-      timerPaused = false;
-      applyTimerState(localTimerMinutes * 60, localTimerMinutes * 60, "OFFLINE");
+      applyTimerState(localTimerMinutes * 60000UL, localTimerMinutes * 60, "FOCUS", false);
     }
   } else if (uiPage == UI_PLANNER) {
     if (y >= 381 && y <= 429) {
@@ -2736,6 +2818,11 @@ void handleTouchInput(unsigned long now) {
     return;
   if (event.gesture != StudyBotInput::Gesture::Tap) {
     faceDoubleTap.clear();
+    timerDoubleTap.clear();
+    if (timerMenuOpen) {
+      timerMenuOpen = false;
+      drawTimerScreen();
+    }
     if (event.gesture == StudyBotInput::Gesture::Apps)
       openApps();
     else if (event.gesture == StudyBotInput::Gesture::Controls && !inControlCenter)
@@ -2797,28 +2884,21 @@ void loop() {
   batteryTick(now);
 
   if (timerActive) {
-    unsigned long sinceTick = timerPaused ? 0 : now - timerLastTickMs;
-
-    float remainingF = (float)timerRemainingSec - (sinceTick / 1000.0f);
-    if (remainingF < 0.0f)
-      remainingF = 0.0f;
-
-    if (sinceTick >= 1000) {
-      long wholeSeconds = sinceTick / 1000;
-      timerRemainingSec -= wholeSeconds;
-      timerLastTickMs += wholeSeconds * 1000UL;
-      if (timerRemainingSec < 0)
-        timerRemainingSec = 0;
-
+    unsigned long remainingMs = timerMillisecondsLeft(now);
+    if (!remainingMs) {
+      applyTimerStop();
+      return;
     }
 
+    float remainingF = remainingMs / 1000.0f;
+    int seconds = (remainingMs + 999) / 1000;
     int timerPhase = (timerTotalSec > 0) ? (int)(65535.0f * remainingF / timerTotalSec) : 0;
-    bool digitsChanged = (timerRemainingSec != lastDrawnTimerSec);
-    bool arcMoved = (timerPhase != lastDrawnTimerPhase);
-    bool rateOk = (now - lastTimerDrawMs >= 80);
+    bool digitsChanged = seconds != lastDrawnTimerSec;
+    bool arcMoved = timerPhase != lastDrawnTimerPhase;
+    bool rateOk = now - lastTimerDrawMs >= 100;
 
     if (digitsChanged || (arcMoved && rateOk)) {
-      lastDrawnTimerSec = timerRemainingSec;
+      lastDrawnTimerSec = seconds;
       lastDrawnTimerPhase = timerPhase;
       lastTimerDrawMs = now;
       if (!inControlCenter && (uiPage == UI_FACE || (uiPage == UI_LOCAL_TIMER && timerIsLocal)))

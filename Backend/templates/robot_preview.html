@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Changes preview · StudyBot{% endblock %}
+{% block title %}Robot Preview · StudyBot{% endblock %}
 {% block head %}
 <style>
 @font-face{font-family:StudyBotTimer;src:url('/static/fonts/StudyBotTimer.ttf') format('truetype');font-weight:100 900;font-display:swap}
@@ -19,14 +19,14 @@
 {% endblock %}
 {% block body %}
 <div class="wrap">
-  <div class="preview-intro"><div class="eyebrow">Local review</div><h1>A little more independent.</h1><p class="lede">Touch controls on StudyBot, a timer that stays in sync, and a clearer sign-in.</p></div>
+  <div class="preview-intro"><h1>Robot Preview</h1><p class="lede">Try the touch controls and the focus timer.</p></div>
   <div class="preview-grid">
     <section class="preview-card">
       <div class="preview-meta"><strong>Robot screen</strong><span class="preview-badge">Interactive preview</span></div>
       <div class="robot-top">SD-card edge · top ↓</div>
       <div class="robot-case"><canvas width="466" height="466" id="robot-screen" role="img" aria-label="Robot screen preview. Swipe sideways for apps, down from the top for controls, or double tap the face for zap."></canvas></div>
       <div class="preview-actions"><button class="btn btn-blue btn-sm" id="apps-preview">Open apps</button><button class="btn btn-ghost btn-sm" id="face-preview">Face</button><button class="btn btn-ghost btn-sm" id="boot-preview">BOOT button</button></div>
-      <p class="preview-caption">Swipe left or right: apps. Swipe down from the SD-card edge: controls. Double tap the face: zap.</p>
+      <p class="preview-caption">Swipe left or right: apps. Swipe down from the SD-card edge: controls. Double tap the face for a reaction or the timer for controls.</p>
       <p class="preview-caption" id="preview-status" aria-live="polite">Tap an app to open it. Use the back arrow to return.</p>
       <div class="preview-actions"><label class="tiny muted" for="battery-preview">Simulated battery</label><select id="battery-preview" aria-label="Simulated battery state"><option value="normal">78%</option><option value="charging">Charging · 78%</option><option value="low">Low · 12%</option><option value="usb">USB · no battery</option><option value="unknown">Gauge unavailable</option></select></div>
       <p class="tiny muted">Screen simulation. Recording and battery readings are simulated here; the firmware uses the robot’s microphone, SD card and battery gauge. The website timer below uses the local preview server.</p>
@@ -36,4 +36,4 @@
   </div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/js/robot-preview.js"></script>{% endblock %}
+{% block scripts %}<script src="/static/js/timer-screen.js"></script><script src="/static/js/robot-preview.js"></script>{% endblock %}

@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}Lesson Notes &middot; StudyBot{% endblock %}
+
+{% block head %}
+<style>
+  .file-name { font-family: ui-monospace, monospace; }
+  .note-review { border-left: 3px solid var(--terracotta); }
+  .note-card { margin-top: 16px; }
+  .note-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .note-when { font-size: 12px; color: var(--ink-2); }
+  .note-summary { font-size: 14.5px; line-height: 1.62; margin: 10px 0 4px; }
+
+  .kp-list { list-style: none; padding: 0; margin: 14px 0 0; }
+  .kp { padding: 11px 0; border-top: 1px solid var(--line-soft); font-size: 14px; line-height: 1.55; }
+  .kp-detail { color: var(--ink-2); font-size: 13px; margin-top: 3px; }
+  .kp-quote {
+    margin-top: 8px; padding: 9px 12px; border-left: 2px solid var(--line-soft);
+    background: var(--paper-sunk); border-radius: 0 10px 10px 0;
+    font-size: 12.5px; color: var(--ink-2); font-style: italic;
+  }
+  .kp-toggle { background: none; border: 0; padding: 0; margin-top: 6px; cursor: pointer;
+               font-size: 12px; color: var(--ink-2); text-decoration: underline; text-underline-offset: 3px; }
+
+  .conf { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+          padding: 2px 7px; border-radius: 999px; margin-left: 7px; vertical-align: 1.5px; white-space: nowrap; }
+  .conf-medium { background: #fdf3e0; color: #8a6a2a; }
+  .conf-low { background: #fbe9e4; color: #a24b30; }
+
+  .kp-edit { width: 100%; margin: 0 0 6px; }
+  .note-edited { font-size: 11.5px; color: var(--sage); font-weight: 700; }
+</style>
+{% endblock %}
+
+{% block body %}
+<section class="section">
+  <div class="wrap">
+    <h1>Lesson Notes</h1>
+    <p class="lede">AI-generated notes from your lesson transcripts.</p>
+    <div class="card note-card note-review">
+      <strong>Check the source quotes before you revise.</strong>
+      AI can misread a transcript. Review flagged points and edit any mistakes.
+    </div>
+    <div id="notes-list"><div class="empty">Loading notes&hellip;</div></div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let NOTES = [];
+
+function confBadge(c) {
+  if (c === 'medium' || c === 'low') {
+    return `<span class="conf conf-${c}">${c === 'low' ? 'check this' : 'loose wording'}</span>`;
+  }
+  return '';
+}
+
+function noteBody(n) {
+  const points = n.key_points.map((k, i) => `
+    <li class="kp">
+      <div>${esc(k.point)}${confBadge(k.confidence)}</div>
+      ${k.detail ? `<div class="kp-detail">${esc(k.detail)}</div>` : ''}
+      ${k.source_quote ? `
+        <button class="kp-toggle" data-job="${n.job_id}" data-i="${i}">Show what was said</button>
+        <div class="kp-quote" hidden>&ldquo;${esc(k.source_quote)}&rdquo;</div>` : ''}
+    </li>`).join('');
+
+  return `
+    ${n.summary ? `<p class="note-summary">${esc(n.summary)}</p>` : ''}
+    <ul class="kp-list">${points}</ul>`;
+}
+
+function noteEditor(n) {
+  const rows = n.key_points.map((k, i) => `
+    <li class="kp">
+      <input class="kp-edit" data-i="${i}" value="${esc(k.point)}">
+      ${k.source_quote ? `<div class="kp-quote">&ldquo;${esc(k.source_quote)}&rdquo;</div>` : ''}
+      <button class="btn btn-ghost btn-sm kp-drop" data-i="${i}" style="margin-top:6px;">Remove</button>
+    </li>`).join('');
+
+  return `
+    <label class="tiny muted" for="sum-${n.job_id}">Summary</label>
+    <textarea id="sum-${n.job_id}" class="note-summary-edit" rows="3">${esc(n.summary || '')}</textarea>
+    <ul class="kp-list">${rows}</ul>
+    <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+      <button class="btn btn-blue btn-sm note-save" data-job="${n.job_id}">Save</button>
+      <button class="btn btn-ghost btn-sm note-cancel" data-job="${n.job_id}">Cancel</button>
+      <button class="btn btn-ghost btn-sm kp-add" data-job="${n.job_id}">Add a point</button>
+    </div>
+    <p class="tiny muted" style="margin-top:10px;">Your edits keep the source quotes in place.</p>`;
+}
+
+function renderNotes() {
+  const el = $('notes-list');
+  if (!NOTES.length) {
+    el.innerHTML = `<div class="empty">No lesson notes yet. <a href="/lecture-sync">Sync a recording</a> to create notes.</div>`;
+    return;
+  }
+
+  el.innerHTML = NOTES.map(n => `
+    <div class="card note-card" data-job="${n.job_id}">
+      <div class="note-head">
+        <h3 style="margin:0;">${esc(n.lecture_date || 'Undated lecture')}
+          ${n.edited ? '<span class="note-edited">edited by you</span>' : ''}</h3>
+        <span class="note-when">
+          <span class="file-name">${esc(n.filename || '')}</span>
+          <button class="btn btn-ghost btn-sm note-edit" data-job="${n.job_id}" style="margin-left:10px;">Edit</button>
+        </span>
+      </div>
+      <div class="note-body">${n.editing ? noteEditor(n) : noteBody(n)}</div>
+    </div>`).join('');
+
+  // Quote toggles. Hidden by default so a page of notes stays scannable; the
+  // quote is for checking a point you doubt, not for reading alongside every
+  // one of them.
+  $$('.kp-toggle', el).forEach(b => b.addEventListener('click', () => {
+    const q = b.nextElementSibling;
+    q.hidden = !q.hidden;
+    b.textContent = q.hidden ? 'Show what was said' : 'Hide';
+  }));
+
+  $$('.note-edit', el).forEach(b => b.addEventListener('click', () => {
+    const n = NOTES.find(x => x.job_id == b.dataset.job);
+    // Snapshot before editing so Cancel can restore it without a refetch.
+    n._before = JSON.parse(JSON.stringify({ summary: n.summary, key_points: n.key_points }));
+    n.editing = true;
+    renderNotes();
+  }));
+
+  $$('.note-cancel', el).forEach(b => b.addEventListener('click', () => {
+    const n = NOTES.find(x => x.job_id == b.dataset.job);
+    Object.assign(n, n._before);
+    n.editing = false;
+    renderNotes();
+  }));
+
+  // Add and Remove commit to the in-memory copy and re-render rather than
+  // going straight to the server, so nothing is written until Save. Reading
+  // the inputs back first means a half-typed point is not lost by adding a
+  // row underneath it.
+  $$('.kp-add', el).forEach(b => b.addEventListener('click', () => {
+    const n = NOTES.find(x => x.job_id == b.dataset.job);
+    readEditor(n);
+    n.key_points.push({ point: '', detail: null, source_quote: '', confidence: 'high' });
+    renderNotes();
+  }));
+
+  $$('.kp-drop', el).forEach(b => b.addEventListener('click', () => {
+    const card = b.closest('.note-card');
+    const n = NOTES.find(x => x.job_id == card.dataset.job);
+    readEditor(n);
+    n.key_points.splice(Number(b.dataset.i), 1);
+    renderNotes();
+  }));
+
+  $$('.note-save', el).forEach(b => b.addEventListener('click', async () => {
+    const n = NOTES.find(x => x.job_id == b.dataset.job);
+    readEditor(n);
+    n.key_points = n.key_points.filter(k => (k.point || '').trim() !== '');
+    b.disabled = true;
+    try {
+      // jsonFetch (app.js) already unwraps the {error: ...} body, so a 400
+      // from the shape check surfaces its actual reason instead of "400".
+      const saved = await jsonFetch(`/api/lectures/${n.job_id}/notes`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ summary: n.summary, key_points: n.key_points })
+      });
+      Object.assign(n, saved);
+      n.editing = false;
+      renderNotes();
+    } catch (e) {
+      alert('Could not save: ' + e.message);
+      b.disabled = false;
+    }
+  }));
+}
+
+// Pulls whatever is currently typed into the in-memory note. Called before
+// any re-render, because re-rendering throws the DOM inputs away.
+function readEditor(n) {
+  const card = document.querySelector(`.note-card[data-job="${n.job_id}"]`);
+  if (!card) return;
+  const sum = card.querySelector('.note-summary-edit');
+  if (sum) n.summary = sum.value;
+  $$('.kp-edit', card).forEach(inp => {
+    const kp = n.key_points[Number(inp.dataset.i)];
+    if (kp) kp.point = inp.value;
+  });
+}
+
+async function loadNotes() {
+  const el = $('notes-list');
+  try {
+    NOTES = await jsonFetch('/api/lectures/notes?content=1');
+    renderNotes();
+  } catch (e) {
+    el.innerHTML = `<div class="empty">Could not load notes.</div>`;
+  }
+}
+
+loadNotes();
+</script>
+{% endblock %}

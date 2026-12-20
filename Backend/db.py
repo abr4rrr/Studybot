@@ -242,6 +242,7 @@ _MIGRATIONS = (
     # for why this replaced dialling the robot to ask if it was there.
     ("device_state", "device_last_seen", "REAL"),
     ("device_state", "timer_session_id", "TEXT"),
+    ("device_state", "timer_frozen_remaining", "REAL"),
     ("focus_sessions", "timer_session_id", "TEXT"),
 )
 
@@ -1015,10 +1016,14 @@ def get_lecture_notes(job_id: int, db_path: Path = DB_PATH) -> dict:
     return _notes_row_to_dict(row) if row else None
 
 
-def list_lecture_notes(limit: int = 50, db_path: Path = DB_PATH) -> list:
+def list_lecture_notes(limit: int = 50, db_path: Path = DB_PATH, *, with_content: bool = False) -> list:
     conn = get_connection(db_path)
+    where = ""
+    if with_content:
+        where = (" WHERE insufficient_content = 0 AND COALESCE(error, '') = '' "
+                 "AND (TRIM(COALESCE(summary, '')) <> '' OR COALESCE(key_points, '[]') <> '[]')")
     rows = conn.execute(
-        "SELECT * FROM lecture_notes ORDER BY job_id DESC LIMIT ?", (limit,)
+        "SELECT * FROM lecture_notes" + where + " ORDER BY job_id DESC LIMIT ?", (limit,)
     ).fetchall()
     conn.close()
     return [_notes_row_to_dict(r) for r in rows]
@@ -1226,20 +1231,50 @@ def set_device_timer(remaining_seconds: int, total_seconds: int,
     else:
         rev = _bump(conn, timer_ends_at=new_ends_at,
                     timer_total=int(total_seconds), timer_label=label,
-                    timer_session_id=session_id)
+                    timer_session_id=session_id, timer_frozen_remaining=None)
     conn.close()
     return rev
+
+
+def set_device_timer_pause(session_id: str, paused: bool, db_path: Path = DB_PATH) -> None:
+    """Freeze or resume the matching timer with a single database update."""
+    conn = get_connection(db_path)
+    now = datetime.now(timezone.utc)
+    try:
+        _device_row(conn)
+        if paused:
+            conn.execute(
+                "UPDATE device_state SET timer_frozen_remaining = timer_ends_at - ?, "
+                "timer_ends_at = NULL, rev = rev + 1, updated_at = ? "
+                "WHERE id = 1 AND timer_session_id = ? AND timer_ends_at > ?",
+                (now.timestamp(), now.isoformat(), session_id, now.timestamp()),
+            )
+        else:
+            conn.execute(
+                "UPDATE device_state SET timer_ends_at = ? + timer_frozen_remaining, "
+                "timer_frozen_remaining = NULL, rev = rev + 1, updated_at = ? "
+                "WHERE id = 1 AND timer_session_id = ? AND timer_ends_at IS NULL "
+                "AND timer_total IS NOT NULL AND timer_frozen_remaining > 0",
+                (now.timestamp(), now.isoformat(), session_id),
+            )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def stop_device_timer(db_path: Path = DB_PATH, session_id: str = None) -> int:
     """Clears the countdown and hands the screen back to the eyes."""
     conn = get_connection(db_path)
     _device_row(conn)
+    now = datetime.now(timezone.utc)
     conn.execute(
-        "UPDATE device_state SET timer_ends_at = NULL, timer_total = NULL, "
-        "timer_label = NULL, rev = rev + 1, updated_at = ? WHERE id = 1"
+        "UPDATE device_state SET timer_frozen_remaining = "
+        "COALESCE(timer_frozen_remaining, MAX(0, timer_ends_at - ?)), "
+        "timer_ends_at = NULL, timer_total = NULL, "
+        "timer_label = NULL, rev = rev + 1, updated_at = ? "
+        "WHERE id = 1 AND timer_total IS NOT NULL"
         + (" AND timer_session_id = ?" if session_id else ""),
-        [datetime.now(timezone.utc).isoformat()] + ([session_id] if session_id else []),
+        [now.timestamp(), now.isoformat()] + ([session_id] if session_id else []),
     )
     conn.commit()
     rev = _device_row(conn)["rev"]

@@ -15,6 +15,8 @@ def font(size, weight):
 
 data, glyph_sets = [], []
 for name, face, letters in [('timerDigits', font(120, 100), '0123456789:'),
+                            ('focusDigits', font(98, 700), '0123456789:'),
+                            ('focusLabels', font(30, 600), '0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ'),
                             ('timerLabels', font(18, 400), ''.join(chr(c) for c in range(32, 127))),
                             ('appHeading', font(32, 500), 'AppsRecord classRemindersOffline timerExamControls'),
                             ('appNames', font(26, 400), ''.join(chr(c) for c in range(32, 127))),
@@ -29,12 +31,12 @@ for name, face, letters in [('timerDigits', font(120, 100), '0123456789:'),
         data.extend(mask.tobytes())
     glyph_sets.append((name, glyphs))
 
-ring_x, ring_y, ring_radius = 233, 174, 124
+ring_x, ring_y, ring_radius, ring_half_width = 233, 233, 178, 16
 ring = []
-for y in range(ring_y - ring_radius - 6, ring_y + ring_radius + 7):
-    for x in range(ring_x - ring_radius - 6, ring_x + ring_radius + 7):
+for y in range(ring_y - ring_radius - ring_half_width - 1, ring_y + ring_radius + ring_half_width + 2):
+    for x in range(ring_x - ring_radius - ring_half_width - 1, ring_x + ring_radius + ring_half_width + 2):
         dx, dy = x + .5 - ring_x, y + .5 - ring_y
-        alpha = round(255 * max(0, min(1, 3.5 - abs(math.hypot(dx, dy) - ring_radius))))
+        alpha = round(255 * max(0, min(1, ring_half_width + 0.5 - abs(math.hypot(dx, dy) - ring_radius))))
         if alpha:
             angle = (math.atan2(dy, dx) + math.pi / 2) % (2 * math.pi)
             ring.append((y * 466 + x, round(angle / (2 * math.pi) * 65535), alpha))
@@ -44,7 +46,7 @@ with OUT.open('w') as f:
     f.write('// Source and license: Backend/static/fonts.\n#pragma once\n#include <Arduino.h>\n')
     f.write('struct TimerGlyph { uint8_t character; uint32_t offset; uint16_t width, height; int16_t x, y, advance; };\n')
     f.write('struct TimerRingPixel { uint32_t offset; uint16_t phase; uint8_t alpha; };\n')
-    f.write(f'constexpr int timerRingX = {ring_x}, timerRingY = {ring_y}, timerRingRadius = {ring_radius};\n')
+    f.write(f'constexpr int timerRingX = {ring_x}, timerRingY = {ring_y}, timerRingRadius = {ring_radius}, timerRingHalfWidth = {ring_half_width};\n')
     f.write('const uint8_t timerGlyphAlpha[] PROGMEM = {\n')
     for start in range(0, len(data), 32):
         f.write(','.join(str(v) for v in data[start:start+32]) + ',\n')

@@ -155,14 +155,14 @@
   <div class="wrap grid grid-2" style="align-items:center; gap:36px;">
     <div class="reveal">
       <div class="eyebrow">Four faces</div>
-      <h2>It only has one way to talk to you.</h2>
-      <p class="lede">The robot has no speaker nagging you and no notifications to dismiss. Its whole vocabulary is four expressions, driven by how many things you still owe.</p>
+      <h2>Your workload changes the face.</h2>
+      <p class="lede">The robot and website show the same face based on your unfinished tasks.</p>
     </div>
     <div class="reveal reveal-d1 grid grid-2" style="gap:12px;">
-      <div class="card" style="padding:16px;"><span class="pill pill-relaxed">relaxed</span><p class="tiny muted" style="margin:8px 0 0;">Nothing pending. Calm, half-closed eyes.</p></div>
-      <div class="card" style="padding:16px;"><span class="pill pill-sleepy">awake</span><p class="tiny muted" style="margin:8px 0 0;">1&ndash;2 tasks. Open eyes and gentle blinks.</p></div>
-      <div class="card" style="padding:16px;"><span class="pill pill-angry">angry</span><p class="tiny muted" style="margin:8px 0 0;">3&ndash;4 tasks. Stern, twitchy.</p></div>
-      <div class="card" style="padding:16px;"><span class="pill pill-urgent">urgent</span><p class="tiny muted" style="margin:8px 0 0;">5+. Wide-eyed, blinking fast.</p></div>
+      <div class="card" style="padding:16px;"><span class="pill pill-relaxed">Relaxed</span><p class="tiny muted" style="margin:8px 0 0;">Nothing pending. Calm, half-closed eyes.</p></div>
+      <div class="card" style="padding:16px;"><span class="pill pill-sleepy">Awake</span><p class="tiny muted" style="margin:8px 0 0;">1&ndash;2 tasks. Open eyes and gentle blinks.</p></div>
+      <div class="card" style="padding:16px;"><span class="pill pill-angry">Exhausted</span><p class="tiny muted" style="margin:8px 0 0;">3&ndash;4 tasks. Lowered eyes.</p></div>
+      <div class="card" style="padding:16px;"><span class="pill pill-urgent">Overwhelmed</span><p class="tiny muted" style="margin:8px 0 0;">5+. Wide-eyed, blinking fast.</p></div>
     </div>
   </div>
 </section>
@@ -184,7 +184,7 @@ window.__eyeCanvas = eyeCanvas;
 syncEyeScreensToWorkload(eyeScreen, 8000, (w) => {
   const chip = document.getElementById('workload-chip');
   if (chip) {
-    chip.innerHTML = `<span class="pill pill-${esc(w.mode)}">${esc(w.mode === 'sleepy' ? 'awake' : w.mode)}</span>
+    chip.innerHTML = `<span class="pill pill-${esc(w.mode)}">${esc(faceModeName(w.mode))}</span>
       <span>${w.pending} pending</span>`;
   }
 });

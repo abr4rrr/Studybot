@@ -3,7 +3,7 @@ const ctx = canvas.getContext('2d');
 const $status = document.getElementById('preview-status');
 const sim = {
   page: 'face', controls: false, recording: false, recordStart: 0,
-  minutes: 25, local: null, web: null, items: [], listPage: 0,
+  minutes: 25, local: null, web: null, timerMenu: false, items: [], listPage: 0,
   detail: null, detailPage: 0, stopSession: null,
   brightness: 100, wifi: true, wifiConnectingUntil: 0, syncUntil: 0, mode: 'relaxed', zapUntil: 0, lastTap: null,
   blinkStart: null, nextBlinkAt: Date.now() + 3800,
@@ -79,23 +79,11 @@ function batteryStatus() {
   }
   smoothText(label, 234, 37, 18, color, false, 400, 50);
 }
-function timerScreen(timer, local) {
-  const fraction = Math.min(1, remaining(timer) / timer.total);
-  ctx.lineWidth = 6; ctx.strokeStyle = '#262421'; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.arc(233, 174, 124, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeStyle = AMBER;
-  if (fraction > 0) {
-    ctx.beginPath(); ctx.arc(233, 174, 124, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * fraction); ctx.stroke();
-  }
-  ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
-  ctx.font = '100 120px StudyBotTimer, sans-serif'; ctx.fillStyle = WHITE;
-  ctx.fillText(clock(remaining(timer)), 233, 210, 236);
-  ctx.font = '400 18px StudyBotTimer, sans-serif'; ctx.fillStyle = '#96918a';
-  ctx.fillText(timer.paused ? 'PAUSED' : local ? 'OFFLINE' : timer.label, 233, 247);
-  circle(133, 369, 50, '#37373a'); circle(133, 369, 47, '#28282a');
-  circle(333, 369, 50, '#4a330f'); circle(333, 369, 47, '#261c0c');
-  smoothText(local ? 'Cancel' : 'Stop', 133, 377, 22, WHITE, true, 400, 90);
-  smoothText(local ? (timer.paused ? 'Resume' : 'Pause') : 'Reset', 333, 377, 22, AMBER, true, 400, 90);
+function timerScreen(timer) {
+  drawStudyBotTimer(ctx, {
+    seconds: remaining(timer), total: timer.total, paused: timer.paused,
+    label: timer.label, menu: sim.timerMenu
+  });
 }
 function wrap(value, width = 286) {
   const lines = []; let text = value.trim();
@@ -193,15 +181,23 @@ function faceScreen() {
   }
 }
 function draw() {
+  if (sim.local && remaining(sim.local) <= 0) {
+    sim.local = null;
+    sim.timerMenu = false;
+  }
+  if (sim.web && remaining(sim.web) <= 0) {
+    sim.web = null;
+    sim.timerMenu = false;
+  }
   const active = sim.local || sim.web;
   let description = sim.controls ? `Control panel: ${wifiMessage()}. WiFi and Sync buttons. Brightness slider ${sim.brightness}%. Back arrow to close.`
     : sim.page === 'apps' ? 'Apps: Record class, Reminders and exams, Offline timer. Back arrow for face.'
       : sim.page === 'record' ? `Record class: ${sim.recording ? 'Recording ' + clock((Date.now() - sim.recordStart) / 1000) + '. Stop recording.' : 'Ready to record. Record button.'}`
         : sim.page === 'planner' ? 'Reminders: ' + sim.items.slice(sim.listPage * 3, sim.listPage * 3 + 3).map(i => i.subject + ': ' + i.title + ' ' + i.date).join('; ')
           : sim.page === 'detail' ? `${sim.detail.subject}: ${sim.detail.title}. ${sim.detail.notes || ''}`
-            : active && (sim.page === 'face' || sim.page === 'local') ? `${sim.local ? 'Offline' : 'Website'} timer: ${clock(remaining(active))}. ${sim.local ? active.paused ? 'Cancel. Paused. Resume.' : 'Cancel. Pause.' : 'Stop. Reset.'}`
+            : active && (sim.page === 'face' || sim.page === 'local') ? `${sim.local ? 'Offline' : 'Website'} timer: ${clock(remaining(active))}. ${sim.timerMenu ? (active.paused ? 'Resume. Turn off.' : 'Pause. Turn off.') : (active.paused ? 'Paused. Double tap for controls.' : 'Double tap for controls.')}`
               : sim.page === 'local' ? `Offline timer: ${sim.minutes} minutes. Start.`
-                : sim.zapUntil > Date.now() ? 'Zap face animation.' : `${sim.mode === 'sleepy' ? 'Awake' : sim.mode} robot face. Swipe sideways for apps. Swipe down from the SD-card edge for controls. Double tap for zap.`;
+                : sim.zapUntil > Date.now() ? 'Zap face animation.' : `${faceModeName(sim.mode)} robot face. Swipe sideways for apps. Swipe down from the SD-card edge for controls. Double tap for zap.`;
   const badge = !sim.controls && sim.recording && (sim.page === 'face' || (sim.page === 'local' && sim.local));
   if (badge) description += ' Recording. Small red recording dot at the top.';
   description += ` Battery: ${batteryLabel()}.${sim.battery.charging && sim.battery.connected ? ' Charging.' : ''}`;
@@ -209,8 +205,8 @@ function draw() {
   ctx.clearRect(0, 0, 466, 466); ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 466, 466);
   if (sim.controls) { controlsScreen(); batteryStatus(); return; }
   if (sim.page === 'face') {
-    if (sim.local) timerScreen(sim.local, true);
-    else if (sim.web) timerScreen(sim.web, false);
+    if (sim.local) timerScreen(sim.local);
+    else if (sim.web) timerScreen(sim.web);
     else faceScreen();
   }
   if (sim.page === 'apps') {
@@ -247,7 +243,7 @@ function draw() {
     button(123, 326, 220, sim.recording ? 'Stop recording' : 'Record', '#36151d', '#fa6f85');
   }
   if (sim.page === 'local') {
-    if (sim.local) timerScreen(sim.local, true);
+    if (sim.local) timerScreen(sim.local);
     else {
       header('Offline timer', 'Works offline');
       ctx.font = '100 120px StudyBotTimer, sans-serif'; ctx.fillStyle = WHITE;
@@ -288,9 +284,9 @@ function draw() {
   if (badge) circle(233, 88, 10, RED);
   batteryStatus();
 }
-function openApps() { sim.controls = false; sim.page = 'apps'; sim.zapUntil = 0; sim.lastTap = null; draw(); }
-function showFace() { sim.controls = false; sim.page = 'face'; sim.lastTap = null; draw(); }
-function back() { sim.lastTap = null; sim.page = sim.page === 'detail' ? 'planner' : sim.page === 'apps' ? 'face' : 'apps'; draw(); }
+function openApps() { sim.controls = false; sim.page = 'apps'; sim.zapUntil = 0; sim.lastTap = null; sim.timerMenu = false; draw(); }
+function showFace() { sim.controls = false; sim.page = 'face'; sim.lastTap = null; sim.timerMenu = false; draw(); }
+function back() { sim.lastTap = null; sim.timerMenu = false; sim.page = sim.page === 'detail' ? 'planner' : sim.page === 'apps' ? 'face' : 'apps'; draw(); }
 function record() {
   sim.recording = !sim.recording;
   if (sim.recording) sim.recordStart = Date.now();
@@ -303,6 +299,21 @@ async function stopWeb() {
   $status.textContent = 'Sending stop to the website…';
   try { await postJSON('/api/robot/timer/stop', {session_id: id}); $status.textContent = 'Website timer stopped from the robot preview.'; }
   catch (e) { $status.textContent = 'Stop could not reach the preview server. Try again.'; sim.stopSession = null; }
+}
+function doubleTapped(x, y) {
+  const now = Date.now();
+  const last = sim.lastTap;
+  const matched = !!last && now - last.at <= 400 && Math.abs(x - last.x) < 45 && Math.abs(y - last.y) < 45;
+  sim.lastTap = matched ? null : {x, y, at: now};
+  return matched;
+}
+async function toggleWebPause(timer) {
+  try {
+    await postJSON('/api/robot/timer/pause', {session_id: timer.sessionId, paused: !timer.paused});
+    await poll();
+  } catch (e) {
+    $status.textContent = 'Could not update the website timer.';
+  }
 }
 function tap(x, y) {
   if (sim.controls) {
@@ -317,28 +328,33 @@ function tap(x, y) {
   }
   const timer = sim.local || sim.web;
   if ((sim.page === 'face' || (sim.page === 'local' && sim.local)) && timer) {
-    const leftHit = (x - 133) ** 2 + (y - 369) ** 2 <= 54 ** 2;
-    const rightHit = (x - 333) ** 2 + (y - 369) ** 2 <= 54 ** 2;
-    if (leftHit) {
-      if (sim.local) { sim.local = null; sim.page = 'local'; } else stopWeb();
-      draw(); return;
+    if (!sim.timerMenu) {
+      sim.timerMenu = doubleTapped(x, y);
+    } else {
+      sim.timerMenu = false;
+      if (x >= 126 && x <= 340 && y >= 259 && y <= 319) {
+        if (sim.local) sim.local = null;
+        else stopWeb();
+      } else if (x >= 126 && x <= 340 && y >= 184 && y <= 244) {
+        if (!sim.local) toggleWebPause(timer);
+        else if (timer.paused) {
+          timer.end = Date.now() + timer.left * 1000;
+          timer.paused = false;
+        } else {
+          timer.left = remaining(timer);
+          timer.paused = true;
+        }
+      }
     }
-    if (rightHit) {
-      if (sim.local) {
-        const t = sim.local;
-        if (t.paused) { t.end = Date.now() + t.left * 1000; t.paused = false; }
-        else { t.left = remaining(t); t.paused = true; }
-      } else stopWeb();
-      draw(); return;
-    }
+    draw();
     return;
   }
   if (sim.page !== 'face' && x >= 60 && x <= 118 && y >= 28 && y <= 91) { back(); return; }
   if (sim.page === 'face' && !timer) {
-    const now = Date.now(), last = sim.lastTap;
-    if (last && now - last.at <= 400 && Math.abs(x - last.x) < 45 && Math.abs(y - last.y) < 45) {
-      sim.zapUntil = now + 1600; sim.lastTap = null; $status.textContent = 'Zap animation triggered by a double tap.';
-    } else sim.lastTap = {x, y, at: now};
+    if (doubleTapped(x, y)) {
+      sim.zapUntil = Date.now() + 1600;
+      $status.textContent = 'Zap animation triggered by a double tap.';
+    }
   } else {
     sim.lastTap = null;
     if (sim.page === 'apps') {
@@ -386,12 +402,12 @@ canvas.addEventListener('pointerup', e => {
   if (Math.abs(dx) >= 55 && Math.abs(dx) * 10 > Math.abs(dy) * 13) {
     openApps(); $status.textContent = 'App list opened. Tap an app; use the back arrow to return.';
   } else if (dy >= 55 && Math.abs(dy) * 10 > Math.abs(dx) * 13 && down.y <= 155) {
-    sim.controls = true; sim.page = 'face'; sim.zapUntil = 0; sim.lastTap = null;
+    sim.controls = true; sim.page = 'face'; sim.zapUntil = 0; sim.lastTap = null; sim.timerMenu = false;
     $status.textContent = 'Control panel opened from the SD-card edge. Swipe up or use the back arrow to close.';
   } else if (dy <= -55 && Math.abs(dy) * 10 > Math.abs(dx) * 13 && sim.controls) {
     sim.controls = false; sim.lastTap = null;
   } else if (movement < 30 && Date.now() - down.at <= 500) tap(x, y);
-  else sim.lastTap = null;
+  else { sim.lastTap = null; sim.timerMenu = false; }
   down = null; draw();
 });
 document.getElementById('apps-preview').onclick = openApps;
@@ -413,7 +429,15 @@ async function poll() {
     const t = state.timer;
     const pending = tasks.filter(t => !t.done).length;
     sim.mode = pending === 0 ? 'relaxed' : pending <= 2 ? 'sleepy' : pending <= 4 ? 'angry' : 'urgent';
-    sim.web = t.active && t.session_id !== sim.stopSession ? {sessionId: t.session_id, end: Date.now() + (t.ends_at - state.server_time) * 1000, total: t.total, label: t.label, paused: false} : null;
+    const currentSession = sim.web?.sessionId;
+    sim.web = t.active && t.session_id !== sim.stopSession ? {
+      sessionId: t.session_id, end: Date.now() + (t.ends_at - state.server_time) * 1000,
+      total: t.total, label: t.label, paused: !!t.paused, left: t.remaining_ms / 1000
+    } : null;
+    if (!sim.local && currentSession !== sim.web?.sessionId) {
+      sim.timerMenu = false;
+      sim.lastTap = null;
+    }
     sim.items = [...tasks.map(t => ({kind: 'reminder', subject: t.subject, title: t.title, date: t.due_date, notes: t.submission_format})), ...exams.map(e => ({kind: 'exam', subject: e.subject, title: e.title, date: e.exam_date, notes: e.notes}))].sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
     draw();
   } catch (e) {} finally { pollBusy = false; }

@@ -40,6 +40,8 @@ import sys
 import threading
 import time
 
+from werkzeug.utils import secure_filename
+
 import config
 import db
 
@@ -86,6 +88,10 @@ def _maybe_delete_audio(local_path: str) -> bool:
     except OSError as e:
         print(f"jobs: could not delete {local_path}: {e}")
     return False
+
+
+def valid_recording_name(name) -> bool:
+    return isinstance(name, str) and name.lower().endswith(".wav") and secure_filename(name) == name
 
 
 def _generate_notes(job_id: int, filename: str, lecture_date: str,
@@ -140,6 +146,9 @@ def _run_job(job: dict) -> None:
     job_id = job["id"]
     filename = job["filename"]
     lecture_date = job["lecture_date"]
+    if not valid_recording_name(filename):
+        db.finish_job(job_id, error="Choose a WAV filename from your recordings.")
+        return
 
     # Imported here rather than at module scope on purpose: transcribe.py
     # pulls in Whisper, which is slow to import and needs sys.path set up by

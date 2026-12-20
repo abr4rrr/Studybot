@@ -47,6 +47,7 @@
   .part-body p { font-size: 14px; color: var(--ink-2); margin: 0 0 8px; }
   .part-spec { font-size: 12.5px; color: var(--ink-3); font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 
+  @font-face { font-family: StudyBotTimer; src: url('/static/fonts/StudyBotTimer.ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
   .mode-demo { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
   .mode-btn {
     padding: 7px 15px; border-radius: 999px; border: 1px solid var(--line);
@@ -151,7 +152,7 @@
       <div class="part reveal" data-part>
         <div class="part-head"><span class="part-name">microSD card</span><span class="part-tag">Storage</span></div>
         <div class="part-body">
-          <p>Recording to a card instead of streaming over WiFi means a 50-minute lecture doesn't depend on the network staying up the whole time. The file is fetched later over HTTP once you're back at your laptop.</p>
+          <p>Recording to a card instead of streaming over WiFi means a 50-minute lecture doesn't depend on the network staying up the whole time. StudyBot uploads the WAV when Wi-Fi returns.</p>
           <p>There's no external card slot. The head back is solid apart from the speaker grille, so reaching the card means separating the two printed head halves. They're already separate parts, so it's a disassembly step rather than a redesign.</p>
           <p>That matters less than it sounds, because files are named <span class="part-spec">/lecture_N.wav</span> and can be listed, downloaded and deleted over WiFi. In normal use the card never comes out at all.</p>
           <p class="part-spec">GET /files &middot; GET /files/&lt;name&gt; &middot; DELETE /files/&lt;name&gt;</p>
@@ -188,9 +189,7 @@
       <div class="part reveal" data-part>
         <div class="part-head"><span class="part-name">3D-printed shell</span><span class="part-tag">Body</span></div>
         <div class="part-body">
-          <p>The "Neo" body from the Deskimon project: a padded jacket, hood and headphones over a cream head. Printed in PLA in separate colours. The STL files were shared directly by their creator, so the licensing is settled rather than assumed.</p>
-          <p>Neo uses the same printed head as its sibling Poko, which is convenient: the display aperture, the speaker grille and the internal cavity are identical, so the electronics layout carries over unchanged.</p>
-          <p>Only the body design is borrowed. Every line of firmware (eyes, touch handling, web server, recorder, the focus timer) was written from scratch for this project.</p>
+          <p>The Deskimon Neo shell has six PLA parts. Creative Chance shared access to the print files.</p>
           <p class="part-spec">PLA &middot; 6 printed parts &middot; ~73 &times; 71 &times; 100 mm</p>
         </div>
       </div>
@@ -199,19 +198,19 @@
     <div>
       <div class="card reveal" style="position:sticky; top:calc(var(--nav-h) + 20px);">
         <h3>Try the expressions</h3>
-        <p class="tiny muted" style="margin-bottom:14px;">Same drawing code as the firmware: matching shapes, colours and blink behaviour.</p>
+        <p class="tiny muted" style="margin-bottom:14px;">Preview the four faces and the focus timer.</p>
         <div class="screen-bezel" style="max-width:220px; margin:0 auto 16px;">
           <canvas id="demo-screen" width="466" height="466"></canvas>
         </div>
         <div class="mode-demo">
-          <button class="mode-btn active" data-mode="relaxed">relaxed</button>
-          <button class="mode-btn" data-mode="sleepy">awake</button>
-          <button class="mode-btn" data-mode="angry">angry</button>
-          <button class="mode-btn" data-mode="urgent">urgent</button>
+          <button class="mode-btn active" data-mode="relaxed">Relaxed</button>
+          <button class="mode-btn" data-mode="sleepy">Awake</button>
+          <button class="mode-btn" data-mode="angry">Exhausted</button>
+          <button class="mode-btn" data-mode="urgent">Overwhelmed</button>
         </div>
         <div style="margin-top:16px; border-top:1px solid var(--line-soft); padding-top:14px;">
-          <div class="tiny muted">And during a focus session:</div>
-          <button class="mode-btn" id="demo-timer" style="margin-top:8px; width:100%;">show the focus timer</button>
+          <button class="mode-btn" id="demo-timer" style="margin-top:8px; width:100%;">Show the focus timer</button>
+          <p class="tiny muted" style="margin-top:8px;">Double-tap the timer on StudyBot for Pause or Turn off.</p>
         </div>
       </div>
     </div>
@@ -223,7 +222,6 @@
     <div class="reveal">
       <div class="eyebrow">Specification</div>
       <h2>Build sheet</h2>
-      <p class="lede">Priced and sourced in Bangladesh, verified against real shop listings rather than estimated.</p>
     </div>
     <div class="card reveal reveal-d1">
       <table class="spec-table">
@@ -232,8 +230,8 @@
         <tr><td>Audio in</td><td>Dual MEMS mics via ES7210</td></tr>
         <tr><td>Storage</td><td>microSD card</td></tr>
         <tr><td>Power</td><td>USB-C, onboard LiPo charging</td></tr>
-        <tr><td>Shell</td><td>Deskimon "Neo", PLA, 6 parts</td></tr>
-        <tr><td>Total cost</td><td>~&#2547;3,500&ndash;4,000</td></tr>
+        <tr><td>Shell</td><td>Deskimon Neo, PLA, 6 parts</td></tr>
+        <tr><td>Total cost</td><td>&#2547;4,500</td></tr>
       </table>
     </div>
   </div>
@@ -242,6 +240,7 @@
 
 {% block scripts %}
 <script src="/static/js/eye-screen.js"></script>
+<script src="/static/js/timer-screen.js"></script>
 <script>
 // ---- component accordion ----
 $$('[data-part]').forEach(part => {
@@ -253,7 +252,17 @@ $$('[data-part]').forEach(part => {
 });
 
 // ---- eye demo (its own canvas, shown flat in the sidebar) ----
-const demoScreen = mountEyeScreen($('demo-screen'));
+const previewCanvas = $('demo-screen');
+const demoScreen = new EyeScreen(previewCanvas);
+const previewContext = previewCanvas.getContext('2d');
+let timerDemoStartedAt = null;
+requestAnimationFrame(function drawPreview(now) {
+  if (timerDemoStartedAt === null) demoScreen.tick(now);
+  else drawStudyBotTimer(previewContext, {
+    seconds: Math.max(0, 927 - (now - timerDemoStartedAt) / 1000), total: 1500
+  });
+  requestAnimationFrame(drawPreview);
+});
 $$('.mode-btn[data-mode]').forEach(btn => {
   btn.addEventListener('click', () => {
     $$('.mode-btn[data-mode]').forEach(b => b.classList.remove('active'));
@@ -263,63 +272,20 @@ $$('.mode-btn[data-mode]').forEach(btn => {
   });
 });
 
-// ---- focus-timer demo ----
-// Draws the same ring the firmware draws, on the same canvas, so the
-// sidebar can show what the robot looks like mid-session.
-let timerDemoId = null;
 function stopTimerDemo() {
-  if (timerDemoId) { cancelAnimationFrame(timerDemoId); timerDemoId = null; }
+  timerDemoStartedAt = null;
   $('demo-timer').classList.remove('active');
 }
-function startTimerDemo() {
-  stopTimerDemo();
-  $('demo-timer').classList.add('active');
-  $$('.mode-btn[data-mode]').forEach(b => b.classList.remove('active'));
-
-  const canvas = $('demo-screen');
-  const ctx = canvas.getContext('2d');
-  const W = 466, cx = W / 2, cy = W / 2, radius = 190, thickness = 34;
-  const total = 1500;
-  let remaining = 930;              // 15:30, matching the reference design
-  let last = performance.now();
-
-  function frame(now) {
-    if (now - last >= 1000) { remaining = Math.max(0, remaining - 1); last = now; }
-
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, W);
-
-    const arc = (from, sweep, color) => {
-      ctx.beginPath();
-      ctx.strokeStyle = color; ctx.lineWidth = thickness; ctx.lineCap = 'round';
-      ctx.arc(cx, cy, radius, from, from + sweep);
-      ctx.stroke();
-    };
-    arc(0, Math.PI * 2, 'rgb(38,36,33)');
-    const frac = remaining / total;
-    if (frac > 0.001) arc(-Math.PI / 2, Math.PI * 2 * frac, 'rgb(245,158,35)');
-
-    ctx.fillStyle = 'rgb(150,145,138)';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = '600 34px Inter, sans-serif';
-    ctx.fillText(`${Math.round(total / 60)} MIN`, cx, cy - 76);
-
-    ctx.fillStyle = '#fff';
-    ctx.font = '700 104px Inter, sans-serif';
-    const mm = String(Math.floor(remaining / 60)).padStart(2, '0');
-    const ss = String(remaining % 60).padStart(2, '0');
-    ctx.fillText(`${mm}:${ss}`, cx, cy);
-
-    ctx.fillStyle = 'rgb(245,158,35)';
-    ctx.font = '600 32px Inter, sans-serif';
-    ctx.fillText('FOCUS', cx, cy + 92);
-
-    timerDemoId = requestAnimationFrame(frame);
-  }
-  timerDemoId = requestAnimationFrame(frame);
-}
 $('demo-timer').addEventListener('click', () => {
-  if (timerDemoId) { stopTimerDemo(); demoScreen.setMode('relaxed'); $$('.mode-btn[data-mode]')[0].classList.add('active'); }
-  else startTimerDemo();
+  if (timerDemoStartedAt !== null) {
+    stopTimerDemo();
+    demoScreen.setMode('relaxed');
+    $$('.mode-btn[data-mode]')[0].classList.add('active');
+  } else {
+    timerDemoStartedAt = performance.now();
+    $('demo-timer').classList.add('active');
+    $$('.mode-btn[data-mode]').forEach(b => b.classList.remove('active'));
+  }
 });
 
 // ---- separate canvas feeding the exploded model's face ----

@@ -1,5 +1,5 @@
 // The server stores one deadline. Browser and robot count down from it.
-const state = { phase: 'idle', startedAt: null, durationMs: 25 * 60000,
+const state = { phase: 'idle', startedAt: null, pausedRemainingMs: null, durationMs: 25 * 60000,
   sessionStartIso: null, sessionId: null, serverSaved: false, finishing: false };
 const CIRC = 2 * Math.PI * 88;
 let commandQueue = Promise.resolve();
@@ -44,14 +44,14 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) focusView.away = true;
   else if (focusView.away) {
     focusView.away = false;
-    focusMessage('Welcome back. Your timer kept running. Ready to focus again?');
+    focusMessage('Welcome back. Check your timer below.');
     render();
   }
 });
 document.addEventListener('fullscreenchange', () => {
   if (!focusView.active) return;
   if (document.fullscreenElement) focusMessage('');
-  else if (!document.hidden) focusMessage('Your timer is still running. Return to focus view when you are ready.');
+  else if (!document.hidden) focusMessage('You can return to focus view at any time.');
 });
 function mirrorNote(text) { $('robot-mirror').textContent = text; }
 function queueCommand(fn) {
@@ -66,11 +66,20 @@ function fmtClock(ms) {
 }
 function workMinutes() { return Math.min(180, Math.max(1, parseInt($('f-work').value, 10) || 25)); }
 function breakMinutes() { return Math.min(60, Math.max(1, parseInt($('f-break').value, 10) || 5)); }
+function remainingTime() {
+  if (state.phase === 'idle') return state.durationMs;
+  return state.pausedRemainingMs ?? Math.max(0, state.durationMs - (Date.now() - state.startedAt));
+}
+function applyServerClock(timer, serverTime) {
+  state.pausedRemainingMs = timer.paused ? timer.remaining_ms : null;
+  const remaining = state.pausedRemainingMs ?? Math.max(0, timer.ends_at - serverTime) * 1000;
+  state.startedAt = Date.now() - (state.durationMs - remaining);
+}
 function render() {
-  const remaining = state.phase === 'idle' ? state.durationMs : Math.max(0, state.durationMs - (Date.now() - state.startedAt));
+  const remaining = remainingTime();
   $('time').textContent = fmtClock(remaining);
   $('dial-prog').setAttribute('stroke-dashoffset', String(CIRC * (state.durationMs ? 1 - remaining / state.durationMs : 0)));
-  $('phase').textContent = state.phase === 'work' ? 'focusing' : state.phase === 'break' ? 'break' : 'ready';
+  $('phase').textContent = state.pausedRemainingMs !== null ? 'paused' : state.phase === 'work' ? 'focusing' : state.phase === 'break' ? 'break' : 'ready';
   $('dial').classList.toggle('break', state.phase === 'break');
   $('start-btn').disabled = state.phase !== 'idle' || state.finishing;
   $('stop-btn').disabled = state.phase === 'idle' || state.finishing;
@@ -80,6 +89,7 @@ function beginPhase(phase, minutes) {
   state.phase = phase;
   state.durationMs = minutes * 60000;
   state.startedAt = Date.now();
+  state.pausedRemainingMs = null;
   state.sessionId = crypto.randomUUID();
   state.serverSaved = false;
   if (phase === 'work') state.sessionStartIso = new Date().toISOString();
@@ -97,7 +107,7 @@ function beginPhase(phase, minutes) {
     if (state.sessionId === sessionId && state.phase !== 'idle') {
       state.serverSaved = true;
       // Measure server time at receipt; frequent reads correct network drift.
-      state.startedAt = Date.now() - (durationMs - Math.max(0, data.timer.ends_at - data.server_time) * 1000);
+      applyServerClock(data.timer, data.server_time);
       mirrorNote('Timer saved. Robot updates on its next sync.');
     }
   }).catch(() => mirrorNote('Timer is running here. Server connection failed; robot sync is unavailable.'));
@@ -119,13 +129,14 @@ function stopRobotTimer(sessionId) {
     }
   });
 }
-async function finishPhase(ranOut, remotelyStopped = false) {
+async function finishPhase(ranOut, remotelyStopped = false, remainingAtStop = null) {
   if (state.phase === 'idle' || state.finishing) return;
   state.finishing = true;
   const version = resetVersion;
   const wasWork = state.phase === 'work';
   const plannedMs = state.durationMs;
-  const actualSeconds = Math.round(Math.min(Date.now() - state.startedAt, plannedMs) / 1000);
+  const remainingMs = remainingAtStop === null ? remainingTime() : remainingAtStop * 1000;
+  const actualSeconds = ranOut ? plannedMs / 1000 : Math.max(0, Math.round((plannedMs - remainingMs) / 1000));
   const startedIso = state.sessionStartIso;
   const sessionId = state.sessionId;
   const subject = $('f-subject').value.trim() || null;
@@ -133,6 +144,7 @@ async function finishPhase(ranOut, remotelyStopped = false) {
   state.phase = 'idle';
   leaveFocusView();
   state.startedAt = null;
+  state.pausedRemainingMs = null;
   state.serverSaved = false;
   state.durationMs = (wasWork && ranOut ? breakMinutes() : workMinutes()) * 60000;
   if (!remotelyStopped) stopRobotTimer(sessionId);
@@ -168,15 +180,17 @@ async function pollTimer() {
     if (state.phase !== 'idle' && state.serverSaved && (!timer.active || timer.session_id !== state.sessionId)) {
       // At the natural deadline, render() owns completion and the break.
       if (timer.just_finished && timer.session_id === state.sessionId) finishPhase(true);
-      else finishPhase(false, true);
+      else finishPhase(false, true, timer.session_id === state.sessionId ? timer.remaining_at_stop ?? null : null);
     } else if (timer.active && (state.phase === 'idle' || timer.session_id === state.sessionId)) {
+      const restoring = state.phase === 'idle';
       state.phase = timer.label === 'BREAK' ? 'break' : 'work';
       state.sessionId = timer.session_id;
       state.serverSaved = true;
       state.durationMs = timer.total * 1000;
-      state.startedAt = Date.now() - (state.durationMs - (timer.ends_at - data.server_time) * 1000);
-      state.sessionStartIso = new Date(state.startedAt).toISOString();
-      mirrorNote(data.device.online ? 'Robot connected · timer synced' : 'Timer saved · waiting for robot connection');
+      applyServerClock(timer, data.server_time);
+      if (restoring) state.sessionStartIso = new Date(state.startedAt).toISOString();
+      mirrorNote(timer.paused ? 'Paused on the robot.' : data.device.online
+        ? 'Robot connected · timer synced' : 'Timer saved · waiting for robot connection');
     }
     render();
   } catch (e) { /* Keep the local clock through a temporary connection loss. */ }
@@ -190,7 +204,7 @@ $('stop-btn').addEventListener('click', () => finishPhase(false));
 $('reset-btn').addEventListener('click', () => {
   resetVersion++;
   const sessionId = state.sessionId;
-  state.phase = 'idle'; state.startedAt = null; state.serverSaved = false;
+  state.phase = 'idle'; state.startedAt = null; state.pausedRemainingMs = null; state.serverSaved = false;
   leaveFocusView();
   state.durationMs = workMinutes() * 60000;
   $('note').textContent = '';
