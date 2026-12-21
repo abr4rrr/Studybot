@@ -33,7 +33,6 @@
   .sync-consent { display: flex; align-items: flex-start; gap: 8px; }
   .sync-consent input { width: auto; margin: 3px 0 0; accent-color: var(--blue); }
   #sync-status { font-size: 13.5px; color: var(--ink-2); margin-top: 14px; white-space: pre-wrap; min-height: 20px; }
-  .warn { background: #fdf3e0; border-left: 3px solid var(--butter); border-radius: 12px; padding: 14px 16px; font-size: 13px; color: var(--ink-2); }
 
 </style>
 {% endblock %}
@@ -64,7 +63,7 @@
         <p class="tiny muted" style="margin-top:8px;">Use the date the recording was made so relative deadlines are correct.</p>
         <label class="sync-consent" for="sync-consent">
           <input type="checkbox" id="sync-consent">
-          <span>I have permission to process this recording.</span>
+          <span>{% if hosted_whisper %}I have permission to send this recording to Groq for processing.{% else %}I have permission to transcribe this recording on StudyBot and send the transcript to Groq.{% endif %}</span>
         </label>
         <button class="btn btn-blue btn-block" id="sync-btn" style="margin-top:16px;">Sync now</button>
         <div id="sync-status" role="status"></div>
@@ -80,17 +79,6 @@
           <div id="file-list" style="margin-top:8px;"><div class="empty">Not checked yet.</div></div>
         </div>
 
-        <div class="warn reveal" style="margin-top:16px;">
-          <strong>How AI processes a recording</strong>
-          {% if hosted_whisper %}
-          <p>The site sends the audio to Groq, where Whisper turns speech into text.</p>
-          {% else %}
-          <p>Whisper turns the audio into text on the StudyBot server.</p>
-          {% endif %}
-          <p>A language model on Groq reads the transcript for assignments and lesson notes.</p>
-          <p>Sync can take several minutes. Check the source quotes in <a href="/planner">Planner</a>
-            and <a href="/notes">Lesson Notes</a>.</p>
-        </div>
       </div>
     </div>
   </div>

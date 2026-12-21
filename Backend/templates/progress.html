@@ -52,10 +52,6 @@
       <div class="meter"><i id="task-meter" style="width:0%"></i></div>
       <p class="tiny muted" style="margin-top:14px;">This is the same number the robot reads. Every unticked task is one more reason it looks worried.</p>
     </div>
-
-    <div class="caveat reveal" style="margin-top:22px;">
-      <strong>Worth knowing:</strong> session times are stored in UTC. A late-night session after about 6pm local time lands on the next UTC day, so a streak can occasionally read one day higher than it feels. Noted rather than hidden. Fixing it properly means storing a local date at write time.
-    </div>
   </div>
 </section>
 {% endblock %}

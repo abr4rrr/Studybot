@@ -134,11 +134,48 @@ class DeviceControlsTest(unittest.TestCase):
     def test_lesson_notes_have_their_own_page(self):
         sync = self.client.get('/lecture-sync').text
         self.assertIn('href="/notes"', sync)
-        self.assertIn('audio to Groq', sync)
+        self.assertIn('send this recording to Groq for processing', sync)
+        self.assertNotIn('How AI processes a recording', sync)
         self.assertNotIn('id="notes-list"', sync)
         notes = self.client.get('/notes')
         self.assertEqual(notes.status_code, 200)
         self.assertIn('id="notes-list"', notes.text)
+
+    def test_cleanup_removes_only_the_requested_note_once(self):
+        target = db.enqueue_transcription("lecture_01.wav", "2026-10-10")
+        other = db.enqueue_transcription("lecture_02.wav", "2026-10-10")
+        later = db.enqueue_transcription("lecture_01.wav", "2026-10-11")
+        for job_id, filename, date in [(target, "lecture_01.wav", "2026-10-10"),
+                                       (other, "lecture_02.wav", "2026-10-10"),
+                                       (later, "lecture_01.wav", "2026-10-11")]:
+            db.save_lecture_notes(job_id, filename, date, summary="Lesson notes")
+        # Simulate a database from before this release.
+        conn = db.get_connection()
+        conn.execute("DELETE FROM data_migrations WHERE name = ?", ("remove_october_10_practice_note",))
+        db._apply_migrations(conn)
+        self.assertIsNone(db.get_lecture_notes(target))
+        self.assertIsNotNone(db.get_lecture_notes(other))
+        self.assertIsNotNone(db.get_lecture_notes(later))
+        self.assertIn(target, [job["id"] for job in db.list_jobs()])
+        # A future re-sync must not be deleted again on restart.
+        db.save_lecture_notes(target, "lecture_01.wav", "2026-10-10", summary="New notes")
+        db._apply_migrations(conn)
+        self.assertIsNotNone(db.get_lecture_notes(target))
+        conn.close()
+
+    def test_removed_copy_is_absent_from_web_pages(self):
+        self.assertNotIn("Worth knowing:", self.client.get('/progress').text)
+        inside = self.client.get('/inside').text
+        self.assertIn('microSD card', inside)
+        self.assertNotIn('>Speaker<', inside)
+        self.assertNotIn('speaker grille', inside)
+        with self.client.get('/static/js/exploded.js') as response:
+            self.assertEqual(response.status_code, 200)
+            model = response.text
+        self.assertNotIn("key: 'speaker'", model)
+        self.assertNotIn("spec.shape === 'speaker'", model)
+        self.assertIn("key: 'board'", model)
+        self.assertIn("key: 'battery'", model)
 
     def test_device_sync_works_when_browser_login_is_required(self):
         self.start()

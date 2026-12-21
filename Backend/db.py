@@ -257,6 +257,16 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS focus_timer_session "
                  "ON focus_sessions(timer_session_id)")
+    # One-off cleanup of the old October 10 practice note. Scope the
+    # deletion to the exact recording and leave its job and tasks intact.
+    conn.execute("CREATE TABLE IF NOT EXISTS data_migrations (name TEXT PRIMARY KEY)")
+    migration_name = "remove_october_10_practice_note"
+    conn.execute(
+        "DELETE FROM lecture_notes WHERE lecture_date = ? AND filename = ? "
+        "AND NOT EXISTS (SELECT 1 FROM data_migrations WHERE name = ?)",
+        ("2026-10-10", "lecture_01.wav", migration_name),
+    )
+    conn.execute("INSERT OR IGNORE INTO data_migrations (name) VALUES (?)", (migration_name,))
     conn.commit()
 
 

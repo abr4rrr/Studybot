@@ -153,7 +153,7 @@
         <div class="part-head"><span class="part-name">microSD card</span><span class="part-tag">Storage</span></div>
         <div class="part-body">
           <p>Recording to a card instead of streaming over WiFi means a 50-minute lecture doesn't depend on the network staying up the whole time. StudyBot uploads the WAV when Wi-Fi returns.</p>
-          <p>There's no external card slot. The head back is solid apart from the speaker grille, so reaching the card means separating the two printed head halves. They're already separate parts, so it's a disassembly step rather than a redesign.</p>
+          <p>There's no external card slot. Reaching the card means separating the two printed head halves. They're already separate parts, so it's a disassembly step rather than a redesign.</p>
           <p>That matters less than it sounds, because files are named <span class="part-spec">/lecture_N.wav</span> and can be listed, downloaded and deleted over WiFi. In normal use the card never comes out at all.</p>
           <p class="part-spec">GET /files &middot; GET /files/&lt;name&gt; &middot; DELETE /files/&lt;name&gt;</p>
         </div>
@@ -165,16 +165,6 @@
           <p>The onboard button starts and stops recording without needing a laptop: press once to begin the lecture, once again to end it.</p>
           <p>The screen itself is the other control. A single tap gets a reaction from whichever expression it's wearing; a double-tap or a five-second hold opens a control centre for brightness, volume and WiFi.</p>
           <p class="part-spec">tap = react &middot; double-tap / 5s hold = control centre</p>
-        </div>
-      </div>
-
-      <div class="part reveal" data-part>
-        <div class="part-head"><span class="part-name">Speaker</span><span class="part-tag">Output</span></div>
-        <div class="part-body">
-          <p>A small rounded-rectangle driver on a twisted pair, plugging into the <span class="part-spec">SPK</span> connector on the board. It sits directly behind the perforated grille in the back of the head, firing straight out through it.</p>
-          <p>The grille isn't decorative: mapping the printed head back at 1.5&nbsp;mm resolution shows a deliberate diamond of holes, about 29&nbsp;mm across and 20&nbsp;mm tall, centred at exactly display height. The shell was designed around a speaker of roughly that size, so that's what's modelled here.</p>
-          <p>Wired but deliberately silent. A study companion that beeps at you is a study companion you turn off. The whole premise is that it communicates by expression, not interruption. The obvious future use is a soft chime when a focus session ends, which is information you asked for rather than a notification you didn't.</p>
-          <p class="part-spec">SPK connector &middot; currently unused by the firmware</p>
         </div>
       </div>
 

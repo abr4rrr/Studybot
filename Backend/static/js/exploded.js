@@ -10,7 +10,7 @@
 // printed, exported into a shared coordinate frame, so their shapes and
 // relative positions are accurate.
 //
-// The INTERNALS (board, speaker, battery, SD card) are NOT scanned or
+// The INTERNALS (board, battery, SD card) are NOT scanned or
 // measured models -- no CAD exists for how they sit inside this shell.
 // They're simple primitives sized from each component's real datasheet
 // dimensions and placed where they plausibly go. They are a diagram,
@@ -49,11 +49,7 @@ export const NEO_COLORS = {
 // `dir` is the direction a piece travels as the model opens, and
 // `dist` how far in millimetres at full separation.
 // ------------------------------------------------------------------
-// Travel distances are deliberately modest. An earlier version pushed
-// parts far enough apart that the speaker ended up floating outside the
-// shell entirely, which reads as "this component lives outside the
-// robot" -- the opposite of what an exploded view should communicate.
-//
+// Travel distances are deliberately modest.
 // The rule now: the SHELL opens up and away, while the INTERNALS barely
 // move. The shell is what parts; the electronics stay roughly where they
 // actually sit, so at every point in the scroll they still read as being
@@ -72,7 +68,7 @@ export const SHELL_PARTS = [
 //
 // Every position below was CHECKED, not guessed. Each component's
 // surface was sampled and tested against the real shell triangles with
-// a ray-parity point-in-mesh test; all four are confirmed to sit inside
+// a ray-parity point-in-mesh test; all three are confirmed to sit inside
 // the cavity without piercing any printed part, and without overlapping
 // each other.
 //
@@ -89,18 +85,8 @@ export const SHELL_PARTS = [
 //   body is NOT an open cavity -- only a ~12-17mm internal channel,
 //   which is why nothing is placed there.
 //
-// THE SPEAKER GRILLE. A dense raster of the head back (ray per 1.5mm)
-// maps a perforated diamond of holes centred at X=-1, Z=17.8 -- the same
-// height as the display -- spanning about 29mm wide by 20mm tall. That
-// grille is clearly designed for a speaker, so the speaker sits directly
-// behind it, sized to fill it.
-//
-// CORRECTION worth recording: an earlier pass fired single rays through
-// the head back, got "no material" at a few points, and concluded there
-// was a large rear opening for SD access. Those rays were going straight
-// through GRILLE HOLES. There is no rear hatch -- the head back is solid
-// apart from the perforations, so the card is reached by separating the
-// two printed head halves, not through a port.
+// There is no rear card hatch: the printed head back has small
+// perforations, so reaching the card requires separating the head halves.
 //
 // `size` is [x, y, z] in mm ([diameter, thickness] for a disc).
 // ------------------------------------------------------------------
@@ -124,13 +110,6 @@ export const INTERNALS = [
     key: 'battery', label: 'LiPo battery', shape: 'roundedBox',
     size: [26, 5, 17], at: [0, 4, 26], dir: [0, 1, 0.6], dist: 18,
     color: 0x9aa1a9, approximate: true,
-  },
-  {
-    // Fills the grille and sits against its inner face, firing straight
-    // out through the perforations. Collision-checked at 24x5x18.
-    key: 'speaker', label: 'Speaker', shape: 'speaker',
-    size: [24, 5, 18], at: [0, 16.87, 17.26], dir: [0, 1, -0.12], dist: 24,
-    color: 0x18181a, approximate: false,
   },
 ];
 
@@ -189,28 +168,6 @@ function makeInternalMesh(spec) {
   const mat = new THREE.MeshStandardMaterial({
     color: spec.color, roughness: 0.48, metalness: 0.22,
   });
-
-  // A speaker is a group, not one primitive: a rounded body with a
-  // recessed cone, matching the actual part.
-  if (spec.shape === 'speaker') {
-    const [w, thick, h] = spec.size;
-    const group = new THREE.Group();
-
-    const body = new THREE.Mesh(roundedBoxGeometry(w, thick, h, 2.6), mat);
-    group.add(body);
-
-    // Cone face on the back side (+Y), where it fires out of the shell.
-    const coneR = Math.min(w, h) * 0.34;
-    const cone = new THREE.Mesh(
-      new THREE.CylinderGeometry(coneR, coneR * 0.82, 1.2, 24),
-      new THREE.MeshStandardMaterial({ color: 0x0d0d0f, roughness: 0.7 })
-    );
-    cone.position.set(0, thick / 2 + 0.4, 0);
-    group.add(cone);
-
-    group.position.set(spec.at[0], spec.at[1], spec.at[2]);
-    return group;
-  }
 
   // Full board: round PCB plus the components visible on its back face.
   if (spec.shape === 'board') {
