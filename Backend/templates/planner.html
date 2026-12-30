@@ -17,10 +17,6 @@
   .toggle-done { font-size: 12.5px; color: var(--blue); font-weight: 650; cursor: pointer; }
   .edit-actions { display: flex; gap: 8px; margin-top: 12px; }
   .edit-actions .btn { flex: 1; }
-  .planner-capture { margin-bottom: 22px; }
-  .planner-capture h2 { font-size: 1.35rem; margin: 0 0 8px; }
-  .planner-capture p { margin: 0; }
-  .planner-capture p + p { margin-top: 6px; }
 </style>
 {% endblock %}
 
@@ -32,14 +28,6 @@
       <h1 style="font-size:clamp(2rem,5vw,3.2rem);">Everything you owe.</h1>
       <p class="lede">Tasks pulled out of lectures land here automatically. Anything the AI missed, add yourself. The robot counts both the same.</p>
     </div>
-
-    <section class="card planner-capture" id="planner-capture" aria-labelledby="planner-capture-heading">
-      <h2 id="planner-capture-heading">Planner capture</h2>
-      <p>During the 21 September&ndash;11 October 2026 trial, <strong>45 of 50 reported assignments</strong>
-        appeared in Planner, including <strong>5 added manually</strong>. Each assignment counts once.</p>
-      <p class="tiny muted">If all 50 assignments were set in lessons where recording was permitted,
-        the provisional capture rate is <strong>90%</strong> against the <strong>80%</strong> target.</p>
-    </section>
 
     <div class="tabs reveal">
       <button class="tab active" data-tab="tasks">Tasks</button>
