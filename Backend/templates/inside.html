@@ -64,12 +64,7 @@
 
   .note-approx { background: #fdf3e0; border-left: 3px solid var(--butter); border-radius: 12px; padding: 14px 16px; font-size: 13px; color: var(--ink-2); }
 
-  /* Reduced motion: pinning + scroll-driven animation is exactly what
-     causes trouble, so drop the rig and show a plain static viewer. */
-  @media (prefers-reduced-motion: reduce) {
-    .explode-track { height: auto !important; }
-    .explode-stage { position: relative; top: 0; height: auto; padding: 20px 0; }
-  }
+  [data-motion="reduce"] .part:is(:hover, .open) { transform: none; }
 </style>
 {% endblock %}
 
@@ -79,7 +74,7 @@
   <div class="wrap reveal">
     <div class="eyebrow">The hardware</div>
     <h1 style="max-width:14ch;">Inside StudyBot.</h1>
-    <p class="lede">Scroll to take it apart. A 3D-printed shell, a round AMOLED for a face, a microphone that listens to class, and an ESP32-S3 running all of it.</p>
+    <p class="lede"><span class="motion-only">Scroll to take it apart. </span>A 3D-printed shell, a round AMOLED for a face, a microphone that listens to class, and an ESP32-S3 running all of it.</p>
   </div>
 </header>
 
@@ -91,7 +86,7 @@
 </div>
 
 <!-- Track height sets how much scrolling it takes to fully open. -->
-<div class="explode-track" id="explode-track" style="height: 250vh;">
+<div class="explode-track motion-only" id="explode-track" style="height: 250vh;">
   <div class="explode-stage">
     <div class="explode-canvas-wrap" id="stage-wrap">
       <div class="scroll-cue" id="scroll-cue">&darr; keep scrolling to open it up</div>
@@ -246,19 +241,37 @@ const previewCanvas = $('demo-screen');
 const demoScreen = new EyeScreen(previewCanvas);
 const previewContext = previewCanvas.getContext('2d');
 let timerDemoStartedAt = null;
-requestAnimationFrame(function drawPreview(now) {
-  if (timerDemoStartedAt === null) demoScreen.tick(now);
-  else drawStudyBotTimer(previewContext, {
-    seconds: Math.max(0, 927 - (now - timerDemoStartedAt) / 1000), total: 1500
-  });
-  requestAnimationFrame(drawPreview);
-});
+let timerDemoInterval;
+
+function drawPreview(now) {
+  if (timerDemoStartedAt !== null) {
+    const seconds = Math.max(0, 927 - (now - timerDemoStartedAt) / 1000);
+    drawStudyBotTimer(previewContext, { seconds, total: 1500 });
+    if (seconds === 0) clearInterval(timerDemoInterval);
+  } else if (studybotMotion.reduced) {
+    demoScreen.drawStill();
+  } else {
+    demoScreen.tick(now);
+  }
+}
+
+function updatePreviewMotion(reduced) {
+  clearInterval(timerDemoInterval);
+  if (!reduced) return;
+  drawPreview(performance.now());
+  if (timerDemoStartedAt !== null && performance.now() - timerDemoStartedAt < 927000) {
+    timerDemoInterval = setInterval(() => drawPreview(performance.now()), 1000);
+  }
+}
+
+studybotMotion.animate(drawPreview, updatePreviewMotion);
 $$('.mode-btn[data-mode]').forEach(btn => {
   btn.addEventListener('click', () => {
     $$('.mode-btn[data-mode]').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
     demoScreen.setMode(btn.dataset.mode);
     stopTimerDemo();
+    updatePreviewMotion(studybotMotion.reduced);
   });
 });
 
@@ -276,13 +289,8 @@ $('demo-timer').addEventListener('click', () => {
     $('demo-timer').classList.add('active');
     $$('.mode-btn[data-mode]').forEach(b => b.classList.remove('active'));
   }
+  updatePreviewMotion(studybotMotion.reduced);
 });
-
-// ---- separate canvas feeding the exploded model's face ----
-const explodedEyeCanvas = document.createElement('canvas');
-explodedEyeCanvas.width = 466; explodedEyeCanvas.height = 466;
-mountEyeScreen(explodedEyeCanvas);
-window.__explodedEyeCanvas = explodedEyeCanvas;
 </script>
 
 <script type="importmap">
@@ -292,50 +300,45 @@ window.__explodedEyeCanvas = explodedEyeCanvas;
 } }
 </script>
 <script type="module">
-import { mountExplodedView } from '/static/js/exploded.js';
+const status = $('explode-status');
+const track = $('explode-track');
+const cue = $('scroll-cue');
+let loadingModel = false;
 
-const statusEl = document.getElementById('explode-status');
-const wrap = document.getElementById('stage-wrap');
-const track = document.getElementById('explode-track');
-const cue = document.getElementById('scroll-cue');
+studybotMotion.watch(async reduced => {
+  if (reduced || loadingModel) return;
+  loadingModel = true;
+  try {
+    const { mountExplodedView } = await import('/static/js/exploded.js');
+    if (studybotMotion.reduced) { loadingModel = false; return; }
+    const eyeCanvas = document.createElement('canvas');
+    eyeCanvas.width = 466;
+    eyeCanvas.height = 466;
+    mountEyeScreen(eyeCanvas);
+    const viewer = await mountExplodedView({
+      container: $('exploded-3d'),
+      eyeCanvas,
+      onProgress: p => { status.textContent = `Loading components… ${Math.round(p * 100)}%`; },
+      onReady: () => status.remove(),
+      onError: (_error, file) => { status.textContent = `Could not load ${file}.`; },
+    });
 
-const viewer = await mountExplodedView({
-  container: document.getElementById('exploded-3d'),
-  eyeCanvas: window.__explodedEyeCanvas,
-  onProgress: (p) => { if (statusEl) statusEl.textContent = `Loading components… ${Math.round(p * 100)}%`; },
-  onReady: () => { if (statusEl) statusEl.remove(); },
-  onError: (err, file) => { if (statusEl) statusEl.textContent = `Could not load ${file}.`; },
+    function onScroll() {
+      if (studybotMotion.reduced) return;
+      const rect = track.getBoundingClientRect();
+      const usable = rect.height - window.innerHeight;
+      const p = usable <= 0 ? 0 : Math.max(0, Math.min(1, -rect.top / usable));
+      const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      viewer.setExplode(eased);
+      $('explode-bar').style.width = (p * 100) + '%';
+      cue.classList.toggle('gone', p > 0.04);
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    studybotMotion.watch(onScroll);
+  } catch {
+    status.textContent = 'Could not load the 3D model.';
+  }
 });
-
-// ---- scroll drives the explosion ----
-// Progress is measured through the tall track: 0 when its top reaches
-// the sticky point, 1 when its bottom does. Using the track (not raw
-// window scroll) keeps this correct regardless of what's above or below
-// it on the page.
-function trackProgress() {
-  const rect = track.getBoundingClientRect();
-  const usable = rect.height - window.innerHeight;
-  if (usable <= 0) return 0;
-  return Math.max(0, Math.min(1, -rect.top / usable));
-}
-
-function onScroll() {
-  const p = trackProgress();
-  // Ease-in-out so the first and last stretch of scrolling feel less
-  // twitchy than a raw linear mapping.
-  const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
-  viewer.setExplode(eased);
-  document.getElementById('explode-bar').style.width = (p * 100) + '%';
-  cue.classList.toggle('gone', p > 0.04);
-}
-
-window.addEventListener('scroll', onScroll, { passive: true });
-window.addEventListener('resize', onScroll);
-onScroll();
-
-// Reduced motion: no scroll pinning, so just show it partly open and static.
-if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  viewer.setExplode(0.55);
-}
 </script>
 {% endblock %}

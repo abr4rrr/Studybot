@@ -184,12 +184,13 @@ export async function mountRobot3D({
   resize();
   window.addEventListener('resize', resize);
 
-  (function animate() {
-    requestAnimationFrame(animate);
+  studybotMotion.animate(() => {
     controls.update();
     if (eyeTexture) eyeTexture.needsUpdate = true;
     renderer.render(scene, camera);
-  })();
+  }, reduced => {
+    if (!reduced) resize();
+  });
 
   return { scene, camera, renderer, controls, group, eyeTexture, resize };
 }

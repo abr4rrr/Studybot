@@ -72,6 +72,8 @@
   countUp($('s-longest'), p.streaks.longest);
   $('s-time').textContent = fmtDuration(p.total_minutes);
 
+  const showChart = draw => studybotMotion.reduced ? draw() : requestAnimationFrame(draw);
+
   // ---- 14-day bars ----
   // The API only returns days that HAVE sessions. Rendering those
   // directly would silently compress the timeline and make gaps
@@ -92,7 +94,7 @@
       <div class="bar-label">${d.label}</div>
     </div>`).join('');
   // Set heights after paint so the CSS transition actually animates.
-  requestAnimationFrame(() => {
+  showChart(() => {
     $$('#bars .bar').forEach((bar, i) => {
       bar.style.height = Math.max(3, (days[i].minutes / peak) * 100) + '%';
     });
@@ -111,7 +113,7 @@
         <span class="subject-bar"><i style="width:0"></i></span>
         <span class="subject-val">${fmtDuration(Math.round(s.seconds / 60))}</span>
       </div>`).join('');
-    requestAnimationFrame(() => {
+    showChart(() => {
       $$('.subject-bar > i', el).forEach((bar, i) => {
         bar.style.width = (subs[i].seconds / top * 100) + '%';
       });
@@ -120,7 +122,7 @@
 
   // ---- tasks ----
   $('task-frac').textContent = `${p.tasks_done}/${p.tasks_total}`;
-  requestAnimationFrame(() => {
+  showChart(() => {
     $('task-meter').style.width = (p.tasks_total ? p.tasks_done / p.tasks_total * 100 : 0) + '%';
   });
 })();

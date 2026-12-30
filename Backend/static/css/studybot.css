@@ -152,6 +152,42 @@ p { margin: 0 0 1em; }
 .brand-dot i { display: block; width: 5px; height: 5px; border-radius: 50%; background: var(--paper); box-shadow: 8px 0 0 var(--paper); margin-left: -4px; }
 .brand span { color: var(--blue); }
 
+.nav-brand { display: flex; align-items: center; gap: 10px; }
+.nav-settings { position: relative; }
+.nav-settings summary { position: relative; cursor: pointer; list-style: none; }
+.nav-settings summary::-webkit-details-marker { display: none; }
+.nav-settings summary::before { content: ""; position: absolute; inset: -8px; }
+.settings-gear {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  color: var(--ink); font: 25px/1 system-ui, sans-serif;
+  opacity: 0; transform: rotate(-135deg) scale(0.75);
+  transition: opacity 0.18s ease, transform 0.36s ease-out;
+}
+.nav-settings summary { transition: background-color 0.18s ease; }
+.nav-settings summary i { transition: opacity 0.18s ease; }
+.nav-settings summary:is(:hover, :focus-visible), .nav-settings[open] summary {
+  background-color: transparent;
+}
+.nav-settings summary:is(:hover, :focus-visible) i, .nav-settings[open] summary i { opacity: 0; }
+.nav-settings summary:is(:hover, :focus-visible) .settings-gear, .nav-settings[open] .settings-gear {
+  opacity: 1; transform: rotate(0) scale(1);
+}
+.settings-panel {
+  position: absolute; top: calc(100% + 12px); left: 0; z-index: 1; width: min(250px, 84vw);
+  padding: 16px; background: var(--paper-card); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: var(--shadow);
+}
+.settings-panel h2 { font-size: 22px; margin: 0 0 12px; }
+.settings-panel fieldset { border: 0; margin: 0; padding: 0; }
+.settings-panel legend { padding: 0; font-size: 14px; font-weight: 700; }
+.settings-panel label { display: block; margin: 4px 0; font-size: 13px; }
+.settings-panel select { width: 100%; }
+.settings-logout {
+  display: block; margin-top: 14px; padding-top: 10px;
+  border-top: 1px solid var(--line); font-size: 14px; font-weight: 600; color: var(--blue);
+}
+.settings-logout:hover { text-decoration: underline; }
+
 .nav-links { display: flex; align-items: center; gap: 4px; }
 .nav-links a {
   padding: 8px 13px; border-radius: 999px; font-size: 14px; font-weight: 500;
@@ -363,20 +399,23 @@ input::placeholder, textarea::placeholder { color: var(--ink-3); }
 .meter { height: 9px; background: var(--paper-sunk); border-radius: 999px; overflow: hidden; }
 .meter > i { display: block; height: 100%; background: var(--blue); border-radius: 999px; transition: width 0.9s cubic-bezier(.2,.8,.2,1); }
 
-/* ---------------- Accessibility ----------------
-   Everything above leans on motion. Anyone who's asked their OS to
-   reduce motion (vestibular disorders, migraine triggers, or just
-   preference) should get the full content immediately and statically,
-   not a stripped-down page. So: kill the animation, keep the layout. */
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
-    scroll-behavior: auto !important;
-  }
-  .reveal { opacity: 1; transform: none; }
-  .marquee-track { animation: none; }
+/* ---------------- Reduced motion ---------------- */
+html[data-motion="reduce"], html[data-motion="reduce"] * {
+  scroll-behavior: auto !important;
 }
+[data-motion="reduce"],
+[data-motion="reduce"] *,
+[data-motion="reduce"] *::before,
+[data-motion="reduce"] *::after {
+  animation: none !important;
+  transition: none !important;
+}
+[data-motion="reduce"] .reveal { opacity: 1; transform: none; }
+[data-motion="reduce"] .nav { backdrop-filter: none; background: var(--paper); }
+[data-motion="reduce"] :is(.btn:hover, .card-hover:hover, .card-hover:hover .card-arrow) {
+  transform: none;
+}
+[data-motion="reduce"] :is(.motion-only, .marquee), .reduced-motion-only { display: none; }
+[data-motion="reduce"] .reduced-motion-only { display: revert; }
 
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }

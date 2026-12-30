@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400;0,9..144,600;0,9..144,700;1,9..144,600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="/static/js/motion.js"></script>
 <link rel="stylesheet" href="/static/css/studybot.css">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='48' fill='%23211b14'/><circle cx='35' cy='55' r='9' fill='%23f6efe3'/><circle cx='65' cy='55' r='9' fill='%23f6efe3'/></svg>">
 {% block head %}{% endblock %}
@@ -22,7 +23,30 @@
 
 <nav class="nav">
   <div class="wrap nav-inner">
-    <a href="/" class="brand"><span class="brand-dot"><i></i></span>Study<span>Bot</span></a>
+    <div class="nav-brand">
+      <details class="nav-settings" id="nav-settings">
+        <summary class="brand-dot" aria-label="Settings">
+          <i aria-hidden="true"></i>
+          <span class="settings-gear" aria-hidden="true">&#9881;&#65038;</span>
+        </summary>
+        <div class="settings-panel">
+          <h2>Settings</h2>
+          <fieldset>
+            <legend>Accessibility</legend>
+            <label for="motion-preference">Motion</label>
+            <select id="motion-preference">
+              <option value="device">Use device setting</option>
+              <option value="reduce">Reduce motion</option>
+              <option value="full">Full motion</option>
+            </select>
+          </fieldset>
+          {% if logged_in %}
+          <a class="settings-logout" href="{{ url_for('page_logout') }}">Log out</a>
+          {% endif %}
+        </div>
+      </details>
+      <a href="/" class="brand">Study<span>Bot</span></a>
+    </div>
     <button class="nav-toggle" aria-label="Menu" aria-expanded="false"><i></i></button>
     <div class="nav-links">
       <a href="/"             class="{{ 'active' if page == 'home' }}">Dashboard</a>

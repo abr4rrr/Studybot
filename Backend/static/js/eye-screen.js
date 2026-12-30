@@ -67,6 +67,14 @@ class EyeScreen {
     this.mode = mode;
     this.state = "idle";
     this.nextBeatAt = performance.now() + this._randRange(mode);
+    if (studybotMotion.reduced) this.drawStill();
+  }
+
+  drawStill() {
+    const now = performance.now();
+    this.state = "idle";
+    this.nextBeatAt = now + this._randRange(this.mode);
+    this.tick(now);
   }
 
   _endBeat(now) {
@@ -240,10 +248,7 @@ class EyeScreen {
 function mountEyeScreen(canvas) {
   if (!canvas) return null;
   const screen = new EyeScreen(canvas);
-  (function loop(now) {
-    screen.tick(now || performance.now());
-    requestAnimationFrame(loop);
-  })();
+  studybotMotion.animate(now => screen.tick(now), () => screen.drawStill());
   return screen;
 }
 

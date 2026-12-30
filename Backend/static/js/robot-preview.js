@@ -137,7 +137,7 @@ function blinkClosure(elapsed) {
 function faceScreen() {
   const now = Date.now(), left = sim.zapUntil - now;
   let closure = 0;
-  if (left <= 0 && !sim.recording && !down) {
+  if (!studybotMotion.reduced && left <= 0 && !sim.recording && !down) {
     if (sim.blinkStart === null && now >= sim.nextBlinkAt) sim.blinkStart = now;
     if (sim.blinkStart !== null) {
       const elapsed = now - sim.blinkStart;
@@ -197,7 +197,7 @@ function draw() {
           : sim.page === 'detail' ? `${sim.detail.subject}: ${sim.detail.title}. ${sim.detail.notes || ''}`
             : active && (sim.page === 'face' || sim.page === 'local') ? `${sim.local ? 'Offline' : 'Website'} timer: ${clock(remaining(active))}. ${sim.timerMenu ? (active.paused ? 'Resume. Turn off.' : 'Pause. Turn off.') : (active.paused ? 'Paused. Double tap for controls.' : 'Double tap for controls.')}`
               : sim.page === 'local' ? `Offline timer: ${sim.minutes} minutes. Start.`
-                : sim.zapUntil > Date.now() ? 'Zap face animation.' : `${faceModeName(sim.mode)} robot face. Swipe sideways for apps. Swipe down from the SD-card edge for controls. Double tap for zap.`;
+                : sim.zapUntil > Date.now() ? 'Zap face animation.' : `${faceModeName(sim.mode)} robot face. Swipe sideways for apps. Swipe down from the SD-card edge for controls.${studybotMotion.reduced ? '' : ' Double tap for zap.'}`;
   const badge = !sim.controls && sim.recording && (sim.page === 'face' || (sim.page === 'local' && sim.local));
   if (badge) description += ' Recording. Small red recording dot at the top.';
   description += ` Battery: ${batteryLabel()}.${sim.battery.charging && sim.battery.connected ? ' Charging.' : ''}`;
@@ -351,7 +351,7 @@ function tap(x, y) {
   }
   if (sim.page !== 'face' && x >= 60 && x <= 118 && y >= 28 && y <= 91) { back(); return; }
   if (sim.page === 'face' && !timer) {
-    if (doubleTapped(x, y)) {
+    if (!studybotMotion.reduced && doubleTapped(x, y)) {
       sim.zapUntil = Date.now() + 1600;
       $status.textContent = 'Zap animation triggered by a double tap.';
     }
@@ -442,4 +442,15 @@ async function poll() {
     draw();
   } catch (e) {} finally { pollBusy = false; }
 }
-draw(); poll(); setInterval(poll, 2000); setInterval(draw, 16);
+let idleRefresh;
+studybotMotion.animate(draw, reduced => {
+  clearInterval(idleRefresh);
+  if (reduced) {
+    sim.zapUntil = 0;
+    sim.lastTap = null;
+    idleRefresh = setInterval(draw, 1000);
+  }
+  draw();
+});
+poll();
+setInterval(poll, 2000);

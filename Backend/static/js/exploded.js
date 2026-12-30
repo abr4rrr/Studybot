@@ -421,8 +421,7 @@ export async function mountExplodedView({
   pieces.forEach(p => { if (p.mesh.geometry) p.mesh.geometry.computeBoundingSphere(); });
 
   let onFrame = null;
-  (function animate() {
-    requestAnimationFrame(animate);
+  studybotMotion.animate(() => {
     // Ease toward the scroll target rather than snapping to it -- makes
     // fast scrolling feel like the model has weight instead of teleporting.
     explode += (targetExplode - explode) * 0.12;
@@ -446,7 +445,9 @@ export async function mountExplodedView({
     if (eyeTexture) eyeTexture.needsUpdate = true;
     renderer.render(scene, camera);
     if (onFrame) onFrame(explode);
-  })();
+  }, reduced => {
+    if (!reduced) resize();
+  });
 
   if (onReady) onReady();
 

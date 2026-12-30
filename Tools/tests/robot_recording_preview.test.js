@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const events = {}, attributes = {}, controls = {};
+const events = {}, attributes = {}, controls = {}, storage = new Map();
 const drawing = new Proxy({measureText: text => ({width: String(text).length * 11})}, {get: (target, key) => target[key] ?? (() => {})});
 const screen = {
   getContext: () => drawing,
@@ -15,14 +15,24 @@ const screen = {
 let now = 1000;
 const context = vm.createContext({
   document: {
-    getElementById: id => id === 'robot-screen' ? screen : (controls[id] ??= {}),
+    documentElement: {dataset: {}},
+    getElementById: id => id === 'robot-screen' ? screen : (controls[id] ??= {addEventListener() {}}),
+    addEventListener: () => {},
     querySelector: () => null, querySelectorAll: () => [],
   },
+  window: {
+    matchMedia: () => ({matches: false, addEventListener() {}}),
+    addEventListener() {},
+  },
+  localStorage: {getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value)},
+  requestAnimationFrame: () => 1,
+  cancelAnimationFrame: () => {},
+  clearInterval: () => {},
   Date: {now: () => now},
   fetch: async url => ({json: async () => url.endsWith('/timer') ? {timer: {active: false}} : []}),
   setInterval: () => {},
 });
-for (const filename of ['app.js', 'timer-screen.js', 'robot-preview.js']) {
+for (const filename of ['motion.js', 'app.js', 'timer-screen.js', 'robot-preview.js']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../Backend/static/js', filename), 'utf8'), context);
 }
 const run = code => vm.runInContext(code, context);
@@ -54,6 +64,13 @@ run('tap(233, 225)');
 now += 100;
 run('tap(233, 225)');
 assert(recording(), 'Double-tap animation must not stop recording.');
+run("studybotMotion.setPreference('reduce')");
+assert.equal(storage.get('studybot.motion'), 'reduce');
+assert.equal(run('document.documentElement.dataset.motion'), 'reduce');
+assert.equal(run('sim.zapUntil'), 0, 'Reducing motion stops an ongoing zap.');
+run('tap(233, 225); tap(233, 225)');
+assert.equal(run('sim.zapUntil'), 0, 'Reduced motion skips the face reaction.');
+assert(recording(), 'Reducing motion must not stop recording.');
 swipe(233, 30, 233, 145);
 assert(run('sim.controls'));
 swipe(359, 365, 107, 365);

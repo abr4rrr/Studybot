@@ -30,6 +30,8 @@
     opacity: 0.5; border-radius: 22px; transform: rotate(-10deg); pointer-events: none;
   }
   .robot-stage-inner { position: relative; z-index: 1; }
+  .stage-face { width: min(300px, 72%); margin: 22px auto 12px; }
+  [data-motion="reduce"] .quick:hover { transform: none; }
   .stage-caption { text-align: center; font-size: 11.5px; color: var(--ink-3); padding-bottom: 8px; }
   .stage-status { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--ink-3); }
 
@@ -80,11 +82,17 @@
 
     <div class="reveal reveal-d1">
       <div class="robot-stage">
-        <div class="robot-stage-inner">
+        <div class="robot-stage-inner motion-only">
           <div id="robot-3d" class="robot-3d"></div>
           <div class="stage-caption">Drag to rotate &middot; live eyes, same as the real screen</div>
         </div>
-        <div class="stage-status" id="stage-status">Loading the robot&hellip;</div>
+        <div class="stage-status motion-only" id="stage-status">Loading the robot&hellip;</div>
+        <div class="reduced-motion-only">
+          <div class="screen-bezel stage-face">
+            <canvas id="dashboard-eyes" width="466" height="466" role="img" aria-label="StudyBot workload face"></canvas>
+          </div>
+          <div class="stage-caption">Robot workload face</div>
+        </div>
       </div>
     </div>
   </div>
@@ -172,14 +180,8 @@
 {% block scripts %}
 <script src="/static/js/eye-screen.js"></script>
 <script>
-// Hidden canvas: the single source of truth for the eye animation. The
-// 3D model reads it as a texture. It's offscreen rather than on-page
-// because the model IS the display here -- showing a flat copy beside
-// it would just be the same information twice.
-const eyeCanvas = document.createElement('canvas');
-eyeCanvas.width = 466; eyeCanvas.height = 466;
-const eyeScreen = mountEyeScreen(eyeCanvas);
-window.__eyeCanvas = eyeCanvas;
+// The same canvas feeds the 3D texture and the flat face in reduced motion.
+const eyeScreen = mountEyeScreen($('dashboard-eyes'));
 
 syncEyeScreensToWorkload(eyeScreen, 8000, (w) => {
   const chip = document.getElementById('workload-chip');
@@ -278,13 +280,24 @@ setInterval(loadRobotStatus, 10000);
 } }
 </script>
 <script type="module">
-import { mountRobot3D } from '/static/js/robot-3d.js';
-const status = document.getElementById('stage-status');
-mountRobot3D({
-  container: document.getElementById('robot-3d'),
-  eyeCanvas: window.__eyeCanvas,
-  onLoad: () => status && status.remove(),
-  onError: () => { if (status) status.textContent = 'Could not load the 3D model.'; },
+const status = $('stage-status');
+let loadingModel = false;
+
+studybotMotion.watch(async reduced => {
+  if (reduced || loadingModel) return;
+  loadingModel = true;
+  try {
+    const { mountRobot3D } = await import('/static/js/robot-3d.js');
+    if (studybotMotion.reduced) { loadingModel = false; return; }
+    await mountRobot3D({
+      container: $('robot-3d'),
+      eyeCanvas: $('dashboard-eyes'),
+      onLoad: () => status.remove(),
+      onError: () => { status.textContent = 'Could not load the 3D model.'; },
+    });
+  } catch {
+    status.textContent = 'Could not load the 3D model.';
+  }
 });
 </script>
 {% endblock %}

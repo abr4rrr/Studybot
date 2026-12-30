@@ -35,6 +35,25 @@ function faceModeName(mode) {
   }
 })();
 
+// ---- settings ----
+(function initSettings() {
+  const settings = $('nav-settings');
+  const motion = $('motion-preference');
+  if (!settings || !motion) return;
+  studybotMotion.watch(() => { motion.value = studybotMotion.preference; });
+  motion.addEventListener('change', () => studybotMotion.setPreference(motion.value));
+
+  document.addEventListener('click', event => {
+    if (settings.open && !settings.contains(event.target)) settings.open = false;
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && settings.open) {
+      settings.open = false;
+      settings.querySelector('summary').focus();
+    }
+  });
+})();
+
 // ---- scroll reveal ----
 // IntersectionObserver rather than a scroll handler: the browser does
 // the intersection math off the main thread, so this doesn't fight the
@@ -56,7 +75,14 @@ function faceModeName(mode) {
     });
   }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
 
-  items.forEach(el => io.observe(el));
+  studybotMotion.watch(reduced => {
+    if (reduced) {
+      io.disconnect();
+      items.forEach(el => el.classList.add('in'));
+    } else {
+      items.filter(el => !el.classList.contains('in')).forEach(el => io.observe(el));
+    }
+  });
 })();
 
 // ---- shared formatting helpers ----
@@ -111,10 +137,10 @@ function fmtDateTime(iso) {
 // user has asked for reduced motion -- the final value is set instantly.
 function countUp(el, target, { duration = 900, suffix = "" } = {}) {
   if (!el) return;
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (reduced || !target) { el.textContent = target + suffix; return; }
+  if (studybotMotion.reduced || !target) { el.textContent = target + suffix; return; }
   const start = performance.now();
   (function step(now) {
+    if (studybotMotion.reduced) { el.textContent = target + suffix; return; }
     const t = Math.min(1, (now - start) / duration);
     const eased = 1 - Math.pow(1 - t, 3);
     el.textContent = Math.round(target * eased) + suffix;

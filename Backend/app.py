@@ -196,7 +196,7 @@ def inject_demo_mode():
     """Makes {{ demo_mode }} available in every template without passing it
     explicitly from every route. False on your own laptop, always -- only
     true when DEMO_MODE=1 is set on a public deployment (see config.py)."""
-    return {"demo_mode": config.DEMO_MODE}
+    return {"demo_mode": config.DEMO_MODE, "logged_in": auth.is_logged_in()}
 
 
 # ---------------------------------------------------------------------
